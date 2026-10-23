@@ -1,0 +1,33 @@
+# STM32CubeIDE generated build output
+/Debug/
+/Release/
+*.elf
+*.hex
+*.bin
+*.map
+*.list
+*.o
+*.d
+*.su
+
+# Local snapshots and workstation files
+/backups/
+/Core/Src/New folder/
+.DS_Store
+Thumbs.db
+*.log
+*.exe
+*.mp4
+
+# Python caches and local environments
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+tools/.venv/
+
+# Local secrets/configuration
+.env
+.env.*
+!.env.example
