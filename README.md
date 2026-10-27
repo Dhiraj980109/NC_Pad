@@ -23,8 +23,8 @@ tools/windows/          Windows side
   charger_dashboard.py    serial monitor and controls
   run_dashboard.bat       double-click launcher
 docs/README-dashboard.md
-docs/README-network.md  Pi Wi-Fi, NC-Pad hotspot fallback, options without Wi-Fi
                         Dashboard setup, commands, and wiring notes
+docs/README-network.md  Pi Wi-Fi, NC-Pad hotspot fallback, options without Wi-Fi
 ```
 
 The STM32CubeIDE project files (`.project`, `.cproject`, `.mxproject`, `NC_PAd.ioc`, linker scripts, `Core/`, `Drivers/`) must stay in the project root. Generated build output, local backups, Python caches, and local credentials are excluded from version control.
