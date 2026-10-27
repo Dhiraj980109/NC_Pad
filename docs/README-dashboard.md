@@ -46,6 +46,8 @@ python3 -m venv .venv
 sudo bash tools/pi/install_pi_service.sh
 ```
 
+The dashboard also has a **Firmware update** section: with the control PIN entered, upload `NC_PAd.elf` and the Pi flashes it through the UART bootloader (pad empty, controller `IDLE`, charger reachable over CAN). See [Bootloader/README.md](../Bootloader/README.md).
+
 The installer enables the dashboard at boot with the fixed control PIN `nc123` and grants the `nc` account serial-device access. Find the Pi's LAN address with `hostname -I`, then open `http://<pi-address>:8080` from a phone or computer on the same network. Check service status with `sudo systemctl status nc-pad-dashboard.service`, or follow logs with `sudo journalctl -u nc-pad-dashboard.service -f`. Keep the Pi on a trusted network and do not forward port 8080 to the public internet. The MCU independently enforces its state, pad-presence, polarity, and charger-operation guards.
 
 The page displays ADC voltage, polarity, controller/charger state, CV/CC settings, GPIO relay telemetry, and a voltage history. It supports the same service settings, relay selection, and guarded manual charge restart as the Windows dashboard.

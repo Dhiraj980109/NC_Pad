@@ -59,7 +59,15 @@ CRC no longer matches and the bootloader stays active instead of starting the ap
 new build on the bench, load it with `sh Bootloader/flash_stlink.sh` (or `pi_flash.py`) and
 then attach the debugger. Do not use *full chip erase*: it removes the bootloader.
 
-## Updating from the Pi
+## Updating from the Pi dashboard
+
+Open `http://<pi-address>:8080`, enter the control PIN, choose `NC_PAd.elf` (or `.bin`) under
+**Firmware update** and click **Upload and flash firmware**. The button is enabled only while
+the controller reports `IDLE` with the pad empty. The dashboard checks the file (same checks as
+below), pauses its serial monitor, flashes, shows progress, and resumes monitoring. Tick
+**Recovery mode** when the app is not running, then press RESET on the Nucleo.
+
+## Updating from the Pi command line
 
 Copy the new `NC_PAd.elf` (or `.bin`) to the Pi, along with `tools/pi/pi_flash.py` and
 `tools/pi/ncbl_image.py`, then from `~/NC_PAd`:

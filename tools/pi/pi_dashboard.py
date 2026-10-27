@@ -5,6 +5,7 @@ from __future__ import annotations
 import glob
 import os
 import re
+import tempfile
 import threading
 import time
 from collections import deque
@@ -16,8 +17,12 @@ try:
 except ImportError as exc:  # pragma: no cover - depends on deployment setup
     raise SystemExit("pyserial and Flask are required; install requirements.txt") from exc
 
+import pi_flash
+from ncbl_image import ImageError, load_app
+
 
 app = Flask(__name__)
+app.config["MAX_CONTENT_LENGTH"] = 8 * 1024 * 1024   # firmware uploads (ELF with debug info)
 SERIAL_DEVICE_OVERRIDE = os.environ.get("NC_PAD_SERIAL_PORT", "").strip()
 SERIAL_DEVICE = SERIAL_DEVICE_OVERRIDE or "auto-detect (/dev/serial0, /dev/ttyUSB*, /dev/ttyACM*)"
 WEB_PIN = os.environ.get("NC_PAD_WEB_PIN", "")
@@ -42,6 +47,8 @@ class SerialBridge:
         self.lock = threading.RLock()
         self.condition = threading.Condition(self.lock)
         self.port: serial.Serial | None = None
+        self.paused = False                      # port released for a firmware update
+        self.pause_ack = threading.Event()       # set by the reader thread once it let go
         self.lines: deque[str] = deque(maxlen=300)
         self.history: deque[dict[str, float]] = deque(maxlen=300)
         self.last_voltage_prompt_at = 0.0
@@ -60,6 +67,18 @@ class SerialBridge:
 
     def _run(self) -> None:
         while True:
+            if self.paused:
+                if self.port is not None:
+                    try:
+                        self.port.close()
+                    except (serial.SerialException, OSError):
+                        pass
+                    self.port = None
+                    with self.condition:
+                        self.state["connected"] = False
+                self.pause_ack.set()
+                time.sleep(0.1)
+                continue
             if self.port is None or not self.port.is_open:
                 candidates = ([SERIAL_DEVICE_OVERRIDE] if SERIAL_DEVICE_OVERRIDE else
                               (["/dev/serial0"] if os.path.exists("/dev/serial0") else []) +
@@ -144,6 +163,23 @@ class SerialBridge:
             result["log"] = list(self.lines)
             return result
 
+    def pause(self, reason: str) -> None:
+        """Closes the port so another user (the firmware updater) can open it."""
+        with self.condition:
+            self.pause_ack.clear()
+            self.paused = True
+            self._add_line(f"[WEB] {reason}")
+        # The reader thread acknowledges at the top of its loop: after at most
+        # one readline timeout, or its 3 s reconnect back-off.
+        if not self.pause_ack.wait(timeout=5.0):
+            self.resume("Serial monitor resumed")
+            raise RuntimeError("Serial monitor did not release the port")
+
+    def resume(self, reason: str) -> None:
+        with self.condition:
+            self.paused = False
+            self._add_line(f"[WEB] {reason}")
+
     def _write(self, data: bytes) -> None:
         if self.port is None or not self.port.is_open:
             raise RuntimeError("MCU serial connection is not available")
@@ -198,21 +234,85 @@ def require_remote_access() -> tuple[bool, str]:
     return True, ""
 
 
+class FirmwareJob:
+    """Runs one firmware update at a time in the background (see pi_flash.py)
+    while the serial bridge has released the port."""
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.state: dict[str, object] = {"status": "idle", "message": "", "progress": 0,
+                                         "filename": None, "log": []}
+
+    def snapshot(self) -> dict[str, object]:
+        with self.lock:
+            return dict(self.state, log=list(self.state["log"]))
+
+    def _log(self, line: str) -> None:
+        with self.lock:
+            log = self.state["log"]
+            log.append(line)
+            del log[:-50]
+            self.state["message"] = line
+
+    def _progress(self, done: int, total: int) -> None:
+        with self.lock:
+            self.state["progress"] = done * 100 // total
+            self.state["message"] = f"Writing {done * 100 // total}% ({done}/{total} bytes)"
+
+    def start(self, image: bytes, filename: str, recover: bool) -> None:
+        with self.lock:
+            if self.state["status"] == "running":
+                raise RuntimeError("A firmware update is already running.")
+            self.state = {"status": "running", "message": "Starting firmware update...",
+                          "progress": 0, "filename": filename, "log": []}
+        threading.Thread(target=self._run, args=(image, recover), daemon=True, name="firmware").start()
+
+    def _run(self, image: bytes, recover: bool) -> None:
+        device = str(bridge.snapshot().get("device", ""))
+        if SERIAL_DEVICE_OVERRIDE:
+            device = SERIAL_DEVICE_OVERRIDE
+        elif not device.startswith("/dev/"):
+            device = "/dev/serial0"
+        status, message = "failed", ""
+        try:
+            bridge.pause("Firmware update started; serial monitor paused")
+            try:
+                pi_flash.flash(device, image, recover, log=self._log, progress=self._progress)
+                status, message = "done", "Firmware updated and the app is running."
+            finally:
+                bridge.resume("Firmware update finished; serial monitor resumed")
+        except (pi_flash.FlashError, serial.SerialException, OSError, RuntimeError) as exc:
+            message = str(exc)
+        with self.lock:
+            self.state["status"] = status
+            self.state["message"] = message
+            self.state["log"].append(message)
+
+
+firmware = FirmwareJob()
+
+
 PAGE = r"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>NC_PAd | Landing Pad Charger</title><style>
 :root{color-scheme:dark;--bg:#101820;--card:#1b2834;--muted:#9fb1c1;--line:#354754;--cyan:#48c7d8;--green:#5ce0ad;--amber:#ffd36e;--red:#ff8b84}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:#f5f8fb;font:15px system-ui,Segoe UI,sans-serif}header{display:flex;align-items:center;justify-content:space-between;padding:18px 24px;border-bottom:1px solid var(--line)}h1{font-size:22px;margin:0}small,.muted{color:var(--muted)}main{padding:18px;max-width:1600px;margin:auto}.grid{display:grid;grid-template-columns:repeat(4,minmax(160px,1fr));gap:12px}.card,section{background:var(--card);padding:16px;border-radius:8px}.label{font-size:12px;font-weight:700;color:var(--muted);text-transform:uppercase}.big{font-size:28px;font-weight:750;margin:7px 0}.layout{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:12px;margin-top:12px}canvas{width:100%;height:420px}h2{font-size:15px;color:var(--muted);margin:0 0 12px}button,input{font:inherit;border:1px solid #536675;border-radius:5px;padding:10px;background:#253440;color:white}button{cursor:pointer;width:100%;margin:4px 0}button:disabled{opacity:.4;cursor:not-allowed}.primary{background:#147d92;border-color:#147d92}.danger{background:#783c3c}.row{display:flex;gap:6px}.row>*{flex:1}.status{padding:6px 9px;border-radius:5px;background:#34414b;font-size:13px}.status.ok{background:#155f58}.note{padding:10px;background:#253440;border-radius:5px;color:var(--muted);line-height:1.4;margin:10px 0}.relays{display:grid;grid-template-columns:1fr 1fr;gap:12px;text-align:center;padding:12px}.lamp{width:22px;height:22px;border-radius:50%;display:inline-block;background:#53616d;border:2px solid #82909b}.lamp.on{background:#36d399;border-color:#a5f3d0}pre{height:190px;overflow:auto;white-space:pre-wrap;background:#0c1218;padding:10px;color:#c9d5df;border-radius:5px;font-size:12px}@media(max-width:900px){.grid{grid-template-columns:repeat(2,1fr)}.layout{grid-template-columns:1fr}}@media(max-width:520px){header{padding:14px}.grid{grid-template-columns:1fr 1fr}.big{font-size:21px}main{padding:10px}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:#f5f8fb;font:15px system-ui,Segoe UI,sans-serif}header{display:flex;align-items:center;justify-content:space-between;padding:18px 24px;border-bottom:1px solid var(--line)}h1{font-size:22px;margin:0}small,.muted{color:var(--muted)}main{padding:18px;max-width:1600px;margin:auto}.grid{display:grid;grid-template-columns:repeat(4,minmax(160px,1fr));gap:12px}.card,section{background:var(--card);padding:16px;border-radius:8px}.label{font-size:12px;font-weight:700;color:var(--muted);text-transform:uppercase}.big{font-size:28px;font-weight:750;margin:7px 0}.layout{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:12px;margin-top:12px}canvas{width:100%;height:420px}h2{font-size:15px;color:var(--muted);margin:0 0 12px}button,input{font:inherit;border:1px solid #536675;border-radius:5px;padding:10px;background:#253440;color:white}button{cursor:pointer;width:100%;margin:4px 0}button:disabled{opacity:.4;cursor:not-allowed}.primary{background:#147d92;border-color:#147d92}.danger{background:#783c3c}.row{display:flex;gap:6px}.row>*{flex:1}.status{padding:6px 9px;border-radius:5px;background:#34414b;font-size:13px}.status.ok{background:#155f58}.note{padding:10px;background:#253440;border-radius:5px;color:var(--muted);line-height:1.4;margin:10px 0}.relays{display:grid;grid-template-columns:1fr 1fr;gap:12px;text-align:center;padding:12px}.lamp{width:22px;height:22px;border-radius:50%;display:inline-block;background:#53616d;border:2px solid #82909b}.lamp.on{background:#36d399;border-color:#a5f3d0}input[type=file]{width:100%;padding:8px}.check{display:flex;gap:8px;align-items:flex-start;margin:8px 0;color:var(--muted);font-size:13px;line-height:1.35}.check input{width:auto;margin-top:2px}.bar{height:8px;background:#0c1218;border-radius:4px;overflow:hidden;margin:6px 0}.bar>div{height:100%;width:0;background:var(--cyan);transition:width .3s}pre{height:190px;overflow:auto;white-space:pre-wrap;background:#0c1218;padding:10px;color:#c9d5df;border-radius:5px;font-size:12px}@media(max-width:900px){.grid{grid-template-columns:repeat(2,1fr)}.layout{grid-template-columns:1fr}}@media(max-width:520px){header{padding:14px}.grid{grid-template-columns:1fr 1fr}.big{font-size:21px}main{padding:10px}}
 </style></head><body><header><div><h1>Landing Pad Charger</h1><small>STM32 / NPB-1200-48 over Raspberry Pi Wi-Fi</small></div><span id="connection" class="status">Connectingâ€¦</span></header>
 <main><div class="grid"><div class="card"><div class="label">Battery voltage</div><div id="voltage" class="big">â€”</div><span id="raw" class="muted">ADC â€”</span></div><div class="card"><div class="label">Polarity</div><div id="polarity" class="big">â€”</div><span id="pins" class="muted">PB0 â€” PB1 â€”</span></div><div class="card"><div class="label">Controller state</div><div id="state" class="big">Waiting for data</div><span id="charger" class="muted">Charger â€”</span></div><div class="card"><div class="label">Charger profile</div><div id="cv" class="big">CV â€”</div><span id="cc" class="muted">CC â€”</span></div></div>
 <div class="layout"><section><h2>Battery voltage history</h2><canvas id="chart"></canvas><div class="row muted"><span>Output voltage: <b id="vout">â€”</b></span><span>Output current: <b id="iout">â€”</b></span></div></section><section><h2>Live state</h2><div id="note" class="note">Waiting for MCU status.</div><div id="relays" class="relays"></div><div class="note">Relay lamps show MCU GPIO outputs, not mechanical contact feedback.</div>
 <h2>Remote controls</h2><input id="pin" type="password" placeholder="Control PIN" autocomplete="current-password"><div class="note">Controls need NC_PAD_WEB_PIN configured on the Pi. MCU safety checks still apply.</div>
 <button onclick="send('3')">Read charger settings</button><div class="row"><input id="cvInput" type="number" min="42" max="80" step="0.01" placeholder="CV volts"><button onclick="setProfile('1','cvInput')">Set CV</button></div><div class="row"><input id="ccInput" type="number" min="0" max="18" step="0.01" placeholder="CC amps"><button onclick="setProfile('2','ccInput')">Set CC</button></div>
-<button class="primary" id="manual" onclick="send('7')">Start charging manually</button><button onclick="send('4')">All relays OFF / Auto</button><button onclick="send('5')">FORWARD (R1 + R4)</button><button onclick="send('6')">REVERSE (R2 + R3)</button><h2 style="margin-top:12px">Controller log</h2><pre id="log"></pre></section></div></main>
+<button class="primary" id="manual" onclick="send('7')">Start charging manually</button><button onclick="send('4')">All relays OFF / Auto</button><button onclick="send('5')">FORWARD (R1 + R4)</button><button onclick="send('6')">REVERSE (R2 + R3)</button>
+<h2 style="margin-top:12px">Firmware update</h2><input id="fwFile" type="file" accept=".elf,.bin"><label class="check"><input id="fwRecover" type="checkbox">Recovery mode: the app is not running. Press RESET on the Nucleo after starting.</label><button class="danger" id="fwStart" onclick="flashFirmware()">Upload and flash firmware</button><div class="bar"><div id="fwBar"></div></div><div id="fwStatus" class="note">Needs the control PIN, the pad empty, the controller IDLE and the charger reachable over CAN (it is switched OFF first). The pad is offline for about a minute.</div>
+<h2 style="margin-top:12px">Controller log</h2><pre id="log"></pre></section></div></main>
 <script>
 let state=null;const $=id=>document.getElementById(id);function pinHeaders(){return {'Content-Type':'application/json','X-NC-Pad-Pin':$('pin').value}}
 async function api(url,body){const r=await fetch(url,{method:body?'POST':'GET',headers:body?pinHeaders():{},body:body?JSON.stringify(body):undefined});const d=await r.json();if(!r.ok)throw Error(d.error||'Request failed');return d}
 async function send(key){try{const d=await api('/api/command',{key});$('note').textContent=d.message||'Command sent.'}catch(e){$('note').textContent=e.message}}
+async function flashFirmware(){const f=$('fwFile').files[0];if(!f){$('fwStatus').textContent='Choose NC_PAd.elf or NC_PAd.bin first.';return}
+ const recover=$('fwRecover').checked;if(!confirm((recover?'Recovery-flash ':'Flash ')+f.name+'? The pad will be offline for about a minute.'))return;
+ const fd=new FormData();fd.append('file',f);fd.append('recover',recover?'1':'0');$('fwStatus').textContent='Uploading '+f.name+'...';
+ try{const r=await fetch('/api/firmware',{method:'POST',headers:{'X-NC-Pad-Pin':$('pin').value},body:fd});const d=await r.json();if(!r.ok)throw Error(d.error||'Upload failed');$('fwStatus').textContent=d.message}catch(e){$('fwStatus').textContent=e.message}}
 async function setProfile(key,id){const value=Number($(id).value);if(!Number.isFinite(value)){ $('note').textContent='Enter a valid value.';return }try{const d=await api('/api/profile',{key,value});$('note').textContent=d.message}catch(e){$('note').textContent=e.message}}
 function draw(points){const c=$('chart'),ctx=c.getContext('2d'),dpr=devicePixelRatio||1,w=c.clientWidth,h=c.clientHeight;c.width=w*dpr;c.height=h*dpr;ctx.scale(dpr,dpr);ctx.clearRect(0,0,w,h);const p=30,ph=h-p-12,pw=w-p-12;ctx.strokeStyle='#2c3c48';ctx.fillStyle='#718697';ctx.font='11px sans-serif';for(const tick of [0,20,40,60]){let y=h-p-tick/65*ph;ctx.beginPath();ctx.moveTo(p,y);ctx.lineTo(w-8,y);ctx.stroke();ctx.fillText(tick,4,y+4)}if(points.length){ctx.strokeStyle='#48c7d8';ctx.lineWidth=2;ctx.beginPath();points.forEach((v,i)=>{let x=p+i/Math.max(points.length-1,1)*pw,y=h-p-v.voltage/65*ph;i?ctx.lineTo(x,y):ctx.moveTo(x,y)});ctx.stroke();ctx.fillStyle='#48c7d8';ctx.fillText(points.at(-1).voltage.toFixed(2)+' V',w-60,18)}}
 function render(s){
@@ -222,8 +322,10 @@ function render(s){
  const statusAge=s.updated==null?Infinity:now-s.updated;
  const rxFresh=rxAge<3;
  const statusFresh=statusAge<3;
+ const fw=s.firmware||{};const fwBusy=fw.status==='running';
  let connectionText;
- if(!s.connected) connectionText='Disconnected: '+s.device;
+ if(fwBusy) connectionText='Firmware update in progress';
+ else if(!s.connected) connectionText='Disconnected: '+s.device;
  else if(!rxFresh) connectionText='Port open; no recent serial data';
  else if(!statusFresh) connectionText='Serial bytes received; no valid status parsed';
  else connectionText='Receiving: '+s.device;
@@ -240,7 +342,8 @@ function render(s){
  $('vout').textContent=s.output_voltage==null?'—':s.output_voltage+' raw';
  $('iout').textContent=s.output_current==null?'—':Number(s.output_current).toFixed(2)+' A';
  let msg;
- if(!s.connected) msg='Serial port is disconnected.';
+ if(fwBusy) msg='Firmware update in progress; monitoring and controls are paused.';
+ else if(!s.connected) msg='Serial port is disconnected.';
  else if(!rxFresh) msg='The Pi opened the USB-TTL port, but no serial bytes are arriving. Check that the updated firmware is flashed, TX/RX are crossed, and the adapter is set to 115200 baud.';
  else if(!statusFresh) msg='Serial bytes are arriving, but no valid MCU status line was parsed. Check the controller log and firmware status format.';
  else if(s.controller_state==='FAULT_LATCHED') msg='FAULT LATCHED — inspect controller log; relays should remain off.';
@@ -251,6 +354,9 @@ function render(s){
  let lamps=(s.relays||[0,0,0,0]).map((v,i)=>'<div><span class="lamp '+(v?'on':'')+'"></span><br>R'+(i+1)+'</div>').join('');
  $('relays').innerHTML=lamps+'<div style="grid-column:1/-1" class="muted">GPIO outputs — '+s.relay_mode+'</div>';
  $('manual').disabled=!(s.connected&&rxFresh&&statusFresh&&s.controller_state==='CHARGED_WAIT'&&['FORWARD','REVERSE'].includes(s.polarity)&&s.voltage!=null&&s.voltage<50.4);
+ $('fwStart').disabled=fwBusy||(!$('fwRecover').checked&&!(s.connected&&statusFresh&&s.controller_state==='IDLE'&&s.polarity==='NONE'));
+ $('fwBar').style.width=(fw.status==='done'?100:(fw.progress||0))+'%';
+ if(fw.status&&fw.status!=='idle') $('fwStatus').textContent=(fw.status==='done'?'Done: ':fw.status==='failed'?'Failed: ':'')+(fw.filename?fw.filename+': ':'')+fw.message;
  $('log').textContent=(s.log||[]).slice(-100).join('\n');
  $('log').scrollTop=$('log').scrollHeight;
  draw(s.history||[])
@@ -266,7 +372,46 @@ def index():
 
 @app.get("/api/state")
 def api_state():
-    return jsonify(bridge.snapshot())
+    return jsonify(dict(bridge.snapshot(), firmware=firmware.snapshot()))
+
+
+@app.post("/api/firmware")
+def api_firmware():
+    allowed, message = require_remote_access()
+    if not allowed:
+        return jsonify(error=message), 403
+    upload = request.files.get("file")
+    if upload is None or not upload.filename:
+        return jsonify(error="Choose NC_PAd.elf or NC_PAd.bin to upload."), 400
+    if not upload.filename.lower().endswith((".elf", ".bin")):
+        return jsonify(error="Firmware must be an .elf or .bin file."), 400
+    if firmware.snapshot()["status"] == "running":
+        return jsonify(error="A firmware update is already running."), 409
+    # Same checks as pi_flash.py: linked for 0x08008000, plausible vectors, fits the slot.
+    fd, path = tempfile.mkstemp(suffix=os.path.splitext(upload.filename)[1])
+    try:
+        with os.fdopen(fd, "wb") as f:
+            upload.save(f)
+        image = load_app(path)
+    except (OSError, ImageError) as exc:
+        return jsonify(error=f"Rejected {upload.filename}: {str(exc).replace(path, upload.filename)}"), 400
+    finally:
+        os.unlink(path)
+
+    recover = request.form.get("recover") == "1"
+    if not recover:
+        state = bridge.snapshot()
+        fresh = isinstance(state.get("updated"), (int, float)) and time.time() - float(state["updated"]) < 3
+        if not (fresh and controls_allowed(state)):
+            return jsonify(error="Firmware update needs live status with the MCU IDLE and the pad empty. "
+                                 "Use recovery mode only if the app is not running."), 409
+
+    try:
+        firmware.start(image, upload.filename, recover)
+    except RuntimeError as exc:
+        return jsonify(error=str(exc)), 409
+    return jsonify(ok=True, message=f"Flashing {upload.filename} ({len(image)} bytes)" +
+                   ("; press RESET on the Nucleo now." if recover else "..."))
 
 
 @app.post("/api/command")

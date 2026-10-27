@@ -20,6 +20,7 @@ import subprocess
 import sys
 import time
 import zlib
+from typing import Callable
 
 try:
     import serial
@@ -118,12 +119,12 @@ def read_text(port: serial.Serial, seconds: float) -> str:
     return out.decode("ascii", "replace")
 
 
-def enter_via_app(port: serial.Serial, bl: Bootloader) -> dict:
+def enter_via_app(port: serial.Serial, bl: Bootloader, log: Callable[[str], None]) -> dict:
     info = bl.hello()
     if info:
         return info                                      # already in the bootloader
 
-    print("Asking the app to restart into the bootloader (pad must be empty, state IDLE)...")
+    log("Asking the app to restart into the bootloader (pad must be empty, state IDLE)...")
     port.reset_input_buffer()
     port.write(b"U")
     text = ""
@@ -159,8 +160,8 @@ def enter_via_app(port: serial.Serial, bl: Bootloader) -> dict:
     raise FlashError("app restarted but the bootloader did not answer. Is the bootloader flashed?")
 
 
-def enter_via_recovery(port: serial.Serial, bl: Bootloader) -> dict:
-    print("Recovery: power-cycle (or press RESET on) the Nucleo now. Waiting 60 s...")
+def enter_via_recovery(port: serial.Serial, bl: Bootloader, log: Callable[[str], None]) -> dict:
+    log("Recovery: power-cycle (or press RESET on) the Nucleo now. Waiting 60 s...")
     end = time.monotonic() + 60.0
     while time.monotonic() < end:
         for _ in range(10):
@@ -180,13 +181,22 @@ def service_active() -> bool:
     return subprocess.run(["systemctl", "is-active", "--quiet", SERVICE]).returncode == 0
 
 
-def flash(port_name: str, image: bytes, recover: bool) -> None:
+def print_progress(done: int, size: int) -> None:
+    print(f"\rWriting {done * 100 // size:3d}% ({done}/{size})", end="\n" if done == size else "", flush=True)
+
+
+def flash(port_name: str, image: bytes, recover: bool,
+          log: Callable[[str], None] = print,
+          progress: Callable[[int, int], None] = print_progress) -> None:
+    """Puts the board into the bootloader, writes and verifies `image`, and starts it.
+    Raises FlashError (or serial.SerialException) on failure. `log` gets status lines,
+    `progress` gets (bytes written, total) after each chunk."""
     with serial.Serial(port_name, BAUD_RATE, timeout=0.05, write_timeout=2) as port:
         bl = Bootloader(port)
-        info = enter_via_recovery(port, bl) if recover else enter_via_app(port, bl)
+        info = enter_via_recovery(port, bl, log) if recover else enter_via_app(port, bl, log)
 
-        print(f"Bootloader v{info['version'] >> 8}.{info['version'] & 0xFF}, "
-              f"chip ID 0x{info['idcode']:08X}, entered by {ENTRY_TEXT.get(info['entry'], info['entry'])}")
+        log(f"Bootloader v{info['version'] >> 8}.{info['version'] & 0xFF}, "
+            f"chip ID 0x{info['idcode']:08X}, entered by {ENTRY_TEXT.get(info['entry'], info['entry'])}")
         if info["app_start"] != APP_START or len(image) > info["app_max"]:
             raise FlashError(f"bootloader app slot 0x{info['app_start']:08X}/{info['app_max']} bytes "
                              "does not match this image")
@@ -195,25 +205,23 @@ def flash(port_name: str, image: bytes, recover: bool) -> None:
 
         crc = zlib.crc32(image)
         size = len(image)
-        print(f"Erasing {size} bytes...")
+        log(f"Erasing {size} bytes...")
         bl.call(CMD_ERASE, struct.pack("<I", size), timeout=30.0)
 
         chunk = info["max_chunk"]
         for offset in range(0, size, chunk):
             bl.call(CMD_WRITE, struct.pack("<I", offset) + image[offset:offset + chunk], timeout=3.0)
-            done = min(offset + chunk, size)
-            print(f"\rWriting {done * 100 // size:3d}% ({done}/{size})", end="", flush=True)
-        print()
+            progress(min(offset + chunk, size), size)
 
         bl.call(CMD_VERIFY, struct.pack("<II", size, crc), timeout=5.0)
         bl.call(CMD_COMMIT, struct.pack("<II", size, crc), timeout=5.0)
-        print(f"Verified (CRC-32 0x{crc:08X}). Starting the app...")
+        log(f"Verified (CRC-32 0x{crc:08X}). Starting the app...")
         bl.call(CMD_RUN)
 
         text = read_text(port, 8.0)
         if "ADC raw:" not in text:
             raise FlashError("flashed and verified, but no status lines from the app within 8 s:\n" + text[-500:])
-        print("App is running.")
+        log("App is running.")
 
 
 def main() -> int:
