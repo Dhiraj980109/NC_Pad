@@ -7,8 +7,8 @@ Usage (on the Pi, from the project folder):
     .venv/bin/python tools/pi_flash.py NC_PAd.bin --recover   # app dead: power-cycle when asked
 
 The image must be linked for 0x08008000 (the app slot behind the bootloader).
-The dashboard service is stopped while flashing, because it holds the serial
-port, and started again afterwards.
+Needs ncbl_image.py from the same folder. The dashboard service is stopped
+while flashing, because it holds the serial port, and started again afterwards.
 """
 
 from __future__ import annotations
@@ -26,8 +26,8 @@ try:
 except ImportError as exc:  # pragma: no cover - depends on deployment setup
     raise SystemExit("pyserial is required; install requirements.txt") from exc
 
-APP_START = 0x08008000
-APP_MAX_SIZE = 0x0807F000 - APP_START
+from ncbl_image import APP_START, ImageError, load_app
+
 SERVICE = "nc-pad-dashboard.service"
 BAUD_RATE = 115200
 
@@ -42,55 +42,6 @@ ENTRY_TEXT = {1: "app request", 2: "no valid app", 3: "recovery sync"}
 
 class FlashError(Exception):
     pass
-
-
-# ---------------------------------------------------------------------------
-# Image loading
-# ---------------------------------------------------------------------------
-
-def load_elf(data: bytes) -> tuple[int, bytes]:
-    if data[:4] != b"\x7fELF" or data[4] != 1 or data[5] != 1:
-        raise FlashError("not a 32-bit little-endian ELF file")
-    phoff, = struct.unpack_from("<I", data, 28)
-    phentsize, phnum = struct.unpack_from("<HH", data, 42)
-    segments = []
-    for i in range(phnum):
-        p_type, p_offset, _vaddr, p_paddr, p_filesz = struct.unpack_from("<IIIII", data, phoff + i * phentsize)
-        if p_type == 1 and p_filesz > 0:              # PT_LOAD with file contents
-            segments.append((p_paddr, data[p_offset:p_offset + p_filesz]))
-    if not segments:
-        raise FlashError("ELF file has no loadable segments")
-    base = min(addr for addr, _ in segments)
-    end = max(addr + len(seg) for addr, seg in segments)
-    image = bytearray(b"\xff" * (end - base))
-    for addr, seg in segments:
-        image[addr - base:addr - base + len(seg)] = seg
-    return base, bytes(image)
-
-
-def load_image(path: str) -> bytes:
-    with open(path, "rb") as f:
-        data = f.read()
-    if data[:4] == b"\x7fELF":
-        base, image = load_elf(data)
-        if base != APP_START:
-            raise FlashError(f"ELF is linked for 0x{base:08X}, expected 0x{APP_START:08X}. "
-                             "Rebuild with the bootloader linker script.")
-    else:
-        image = data
-
-    if len(image) < 8:
-        raise FlashError("image is too small")
-    image += b"\xff" * (-len(image) % 8)            # flash is written in 8-byte units
-    if len(image) > APP_MAX_SIZE:
-        raise FlashError(f"image is {len(image)} bytes, app slot holds {APP_MAX_SIZE}")
-
-    sp, reset = struct.unpack_from("<II", image, 0)
-    if not (0x20000000 < sp <= 0x20020000) or not (reset & 1) or \
-            not (APP_START < reset < APP_START + len(image)):
-        raise FlashError(f"vector table does not look like an app at 0x{APP_START:08X} "
-                         f"(SP=0x{sp:08X}, Reset=0x{reset:08X}). Is this an old build linked for 0x08000000?")
-    return image
 
 
 # ---------------------------------------------------------------------------
@@ -276,8 +227,8 @@ def main() -> int:
     args = parser.parse_args()
 
     try:
-        image = load_image(args.image)
-    except (OSError, FlashError) as exc:
+        image = load_app(args.image)
+    except (OSError, ImageError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 

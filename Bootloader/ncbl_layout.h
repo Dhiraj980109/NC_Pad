@@ -7,8 +7,9 @@
  *
  *   0x08000000  32 KB   bootloader
  *   0x08008000  476 KB  application
- *   0x0807F000  4 KB    update state (erased = app OK, anything else = stay
- *                       in bootloader because an update did not finish)
+ *   0x0807F000  4 KB    update state: app record { "NCOK", size, crc32,
+ *                       ~crc32 } checked on every boot, or the update-in-
+ *                       progress marker. No valid record = stay in bootloader.
  */
 #ifndef NCBL_LAYOUT_H
 #define NCBL_LAYOUT_H

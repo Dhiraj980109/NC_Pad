@@ -11,10 +11,16 @@
  *
  * Boot decision (see main()):
  *   - app asked for an update (NCBL_ENTER_MAGIC in TAMP->BKP0R) -> stay
- *   - update state page not erased (update did not finish)       -> stay
- *   - app vector table invalid (empty flash)                     -> stay
+ *   - no valid app record in the state page, or the app's CRC-32
+ *     does not match it, or its vector table is implausible       -> stay
  *   - "NCBL" received within BOOT_WINDOW_MS of reset             -> stay
  *   - otherwise                                                  -> start app
+ *
+ * State page (NCBL_STATE_ADDR) holds one of:
+ *   - UPDATE_MARKER: an update started and has not been committed
+ *   - app record { "NCOK", size, crc32, ~crc32 }: written by COMMIT after the
+ *     image was verified, and re-checked against the flash on every boot
+ *   - erased / anything else: no app the bootloader will start
  *
  * Frame format, host -> bootloader:
  *   0xA5, cmd, len(u16 LE), payload[len], crc32(cmd..payload, u32 LE)
@@ -72,14 +78,16 @@
 #define RELAY_PINS            ((1U << 4) | (1U << 5) | (1U << 6) | (1U << 8))
 #define WS2812_PIN            (1U << 9)
 
-/* Written at the start of an erase; the state page is erased again only
-   after the new image has passed its CRC check. */
+/* Written at the start of an erase; replaced by the app record only after
+   the new image has passed its CRC check. */
 static const uint32_t UPDATE_MARKER[2] = { 0x4C42434EUL, 0x54445055UL }; /* "NCBLUPDT" */
+#define RECORD_MAGIC          0x4B4F434EUL   /* "NCOK" */
 
 static volatile uint32_t tickMs;
 static uint32_t crcTable[256];
 static uint8_t  rxBuf[MAX_PAYLOAD];
 static uint32_t erasedSize;              /* bytes erased this session, 0 = none */
+static bool     appValid;                /* result of app_check(), kept current */
 
 void SysTick_Handler(void)
 {
@@ -301,9 +309,20 @@ static bool app_vectors_ok(void)
            reset > NCBL_APP_START && reset < NCBL_APP_START + NCBL_APP_MAX_SIZE;
 }
 
-static bool app_ok(void)
+/* Full check: app record present and consistent, vector table plausible,
+   and the CRC-32 of the app flash still matches the record. Takes about
+   40 ms per 64 KB at 16 MHz, so callers cache the result in appValid. */
+static bool app_check(void)
 {
-    return flash_is_erased(NCBL_STATE_ADDR, NCBL_STATE_SIZE) && app_vectors_ok();
+    const volatile uint32_t *rec = (const volatile uint32_t *)NCBL_STATE_ADDR;
+    uint32_t magic = rec[0], size = rec[1], crc = rec[2], crcInv = rec[3];
+
+    if (magic != RECORD_MAGIC || crcInv != ~crc ||
+        size < 8U || size > NCBL_APP_MAX_SIZE || (size & 7U) != 0U)
+        return false;
+    if (!app_vectors_ok())
+        return false;
+    return crc_update(0, (const uint8_t *)NCBL_APP_START, size) == crc;
 }
 
 static void jump_to_app(void)
@@ -414,7 +433,7 @@ static void cmd_hello(uint8_t entryReason)
     wr32(&p[8],  NCBL_APP_MAX_SIZE);
     wr32(&p[12], DBGMCU->IDCODE);
     p[16] = flash_dual_bank() ? 1U : 0U;
-    p[17] = app_ok() ? 1U : 0U;
+    p[17] = appValid ? 1U : 0U;
     p[18] = entryReason;
     p[19] = 0;
     send_response(ST_OK, p, sizeof(p));
@@ -433,16 +452,18 @@ static uint8_t cmd_erase(uint16_t len)
     uint32_t eraseLen = (size + FLASH_PAGE_SIZE_DB - 1U) & ~(FLASH_PAGE_SIZE_DB - 1U);
     bool ok = true;
     erasedSize = 0;
+    appValid = false;
 
     flash_unlock();
-    /* Mark the update as in progress before the old app is touched, so a
-       power cut from here on leaves the board in the bootloader. */
-    if (!flash_is_erased(NCBL_STATE_ADDR, 8U) &&
-        !(*(volatile const uint32_t *)NCBL_STATE_ADDR == UPDATE_MARKER[0] &&
+    /* Replace the app record with the in-progress marker before the old app
+       is touched, so a power cut from here on leaves the board here. */
+    if (!(*(volatile const uint32_t *)NCBL_STATE_ADDR == UPDATE_MARKER[0] &&
           *(volatile const uint32_t *)(NCBL_STATE_ADDR + 4U) == UPDATE_MARKER[1]))
+    {
         ok = flash_erase_range(NCBL_STATE_ADDR, NCBL_STATE_SIZE);
-    if (ok && flash_is_erased(NCBL_STATE_ADDR, 8U))
-        ok = flash_program_dword(NCBL_STATE_ADDR, UPDATE_MARKER[0], UPDATE_MARKER[1]);
+        if (ok)
+            ok = flash_program_dword(NCBL_STATE_ADDR, UPDATE_MARKER[0], UPDATE_MARKER[1]);
+    }
     if (ok)
         ok = flash_erase_range(NCBL_APP_START, eraseLen);
     flash_lock();
@@ -493,7 +514,7 @@ static uint8_t check_image(uint16_t len, uint32_t *crcOut)
         return ST_BAD_ARG;
     uint32_t size = rd32(rxBuf);
     uint32_t want = rd32(&rxBuf[4]);
-    if (size == 0U || size > NCBL_APP_MAX_SIZE)
+    if (size == 0U || size > NCBL_APP_MAX_SIZE || (size & 7U) != 0U)
         return ST_BAD_ARG;
 
     *crcOut = crc_update(0, (const uint8_t *)NCBL_APP_START, size);
@@ -509,15 +530,21 @@ static uint8_t cmd_commit(uint16_t len)
     if (!app_vectors_ok())
         return ST_VERIFY_FAIL;
 
+    /* Swap the in-progress marker for the app record. A power cut between
+       the erase and the program leaves no record, so the board stays here. */
+    uint32_t size = rd32(rxBuf);
     flash_unlock();
     bool ok = flash_erase_range(NCBL_STATE_ADDR, NCBL_STATE_SIZE);
+    if (ok)
+        ok = flash_program_dword(NCBL_STATE_ADDR, RECORD_MAGIC, size);
+    if (ok)
+        ok = flash_program_dword(NCBL_STATE_ADDR + 8U, crc, ~crc);
     flash_lock();
     flash_flush_caches();
 
-    if (!ok || !flash_is_erased(NCBL_STATE_ADDR, NCBL_STATE_SIZE))
-        return ST_FLASH_ERR;
     erasedSize = 0;
-    return ST_OK;
+    appValid = ok && app_check();
+    return appValid ? ST_OK : ST_FLASH_ERR;
 }
 
 /* ------------------------------------------------------------------ */
@@ -561,11 +588,12 @@ int main(void)
     crc_init();
     systick_init();
     uart_init();
+    appValid = app_check();
 
     uint8_t reason;
     if (requested)
         reason = ENTRY_APP_REQUEST;
-    else if (!app_ok())
+    else if (!appValid)
         reason = ENTRY_NO_VALID_APP;
     else if (host_sync_seen(BOOT_WINDOW_MS))
         reason = ENTRY_HOST_SYNC;
@@ -590,7 +618,7 @@ int main(void)
                 continue;
             }
             /* A stray update request must not leave a working pad offline. */
-            if ((uint32_t)(tickMs - lastActivity) >= IDLE_RETURN_MS && app_ok())
+            if ((uint32_t)(tickMs - lastActivity) >= IDLE_RETURN_MS && appValid)
             {
                 uart_puts("[NCBL] no host, starting app\r\n");
                 uart_flush_tx();
@@ -599,7 +627,7 @@ int main(void)
             if ((uint32_t)(tickMs - lastActivity) >= IDLE_NOTICE_MS &&
                 (uint32_t)(tickMs - lastNotice) >= IDLE_NOTICE_MS)
             {
-                uart_puts(app_ok() ? "[NCBL] waiting for host\r\n"
+                uart_puts(appValid ? "[NCBL] waiting for host\r\n"
                                    : "[NCBL] waiting for firmware (no valid app)\r\n");
                 lastNotice = tickMs;
             }
@@ -631,7 +659,7 @@ int main(void)
                 st = cmd_commit(len);
                 break;
             case CMD_RUN:
-                if (!app_ok())
+                if (!appValid)
                 {
                     st = ST_VERIFY_FAIL;
                     break;

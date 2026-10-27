@@ -1115,10 +1115,11 @@ static void Enter_Bootloader(UART_HandleTypeDef *uart)
 
     Relays_AllOff();
     manualRelayOverride = false;
-    /* The open relays already isolate the pad, so an unconfirmed charger
-       (e.g. CAN not connected on the bench) does not block the update. */
     if (!Sequence_ConfirmOperation(false))
-        printf("[UPDATE] Charger OFF not confirmed; relays are open, continuing\r\n");
+    {
+        printf("[UPDATE] Cancelled: charger OFF was not confirmed\r\n");
+        return;
+    }
     if (seqState != SEQ_IDLE || Read_Polarity() != POLARITY_NONE)
     {
         printf("[UPDATE] Cancelled: pad is no longer empty\r\n");
