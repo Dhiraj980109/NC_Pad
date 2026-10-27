@@ -60,10 +60,12 @@
     source = b.dataset.source; render();
   }));
   $("log-download").addEventListener("click", () => {
-    const text = visible().map((l) => `${new Date(l.t * 1000).toISOString()}\t${l.source}\t${l.text}`).join("\n");
+    const text = visible().map((l) => `${new Date(l.t * 1000).toISOString()}\t${l.source}\t${l.text}`).join("\n") + "\n";
+    const name = `ncpad-log-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.txt`;
+    if (window.NCPadAndroid) { window.NCPadAndroid.saveText(name, text); return; }  // Android app: save via the app
     const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([text + "\n"], { type: "text/plain" }));
-    a.download = `ncpad-log-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.txt`;
+    a.href = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
+    a.download = name;
     a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   });
 

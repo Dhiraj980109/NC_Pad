@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">NC-Pad</string>
+    <string name="address_title">Raspberry Pi address</string>
+    <string name="address_message">Enter the address of the NC-Pad dashboard on your network. If the name does not work on this phone, use the Pi\'s IP address (run <b>hostname -I</b> on the Pi).</string>
+    <string name="address_hint">ncpad.local:8080 or 192.168.1.20:8080</string>
+    <string name="address_invalid">Enter a host name or IP address, optionally with :port.</string>
+    <string name="connect">Connect</string>
+    <string name="cancel">Cancel</string>
+    <string name="retry">Retry</string>
+    <string name="change_address">Change address</string>
+    <string name="error_title">Can\'t reach the dashboard</string>
+    <string name="error_detail">%1$s\n\n%2$s\n\nCheck that this phone is on the same Wi-Fi as the Pi and that the dashboard service is running.</string>
+    <string name="saved_to">Saved to %1$s</string>
+    <string name="save_failed">Could not save the file: %1$s</string>
+    <string name="no_file_picker">No app is available to pick a file.</string>
+</resources>

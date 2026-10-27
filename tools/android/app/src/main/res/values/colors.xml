@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Match the dashboard's design tokens (static/css/dashboard.css). -->
+    <color name="accent">#0E7490</color>
+    <color name="sidebar">#0F1B2D</color>
+    <color name="bg_light">#F3F5F8</color>
+    <color name="bg_dark">#0A111C</color>
+    <color name="text_light">#0F1B2D</color>
+    <color name="text_dark">#E6EDF6</color>
+    <color name="muted">#64748B</color>
+    <color name="ic_launcher_background">#0E7490</color>
+</resources>

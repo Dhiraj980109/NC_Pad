@@ -14,7 +14,7 @@ from .firmware import FirmwareJob
 from .serial_bridge import SerialBridge
 from .views import views
 
-__version__ = "2.0"
+__version__ = "2.1"
 
 
 def create_app(settings: Settings | None = None, start_serial: bool = True) -> Flask:

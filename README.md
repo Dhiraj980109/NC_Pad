@@ -16,6 +16,7 @@ tools/pi/               Raspberry Pi side
   pi_flash.py             firmware updater (via the UART bootloader)
   ncbl_image.py           firmware image checks (used by pi_flash.py and Bootloader/flash_stlink.sh)
   install_pi_service.sh   installs the dashboard as a systemd service
+tools/android/          Android app (APK) that opens the Pi dashboard; see tools/android/README.md
 tools/windows/          Windows side
   charger_dashboard.py    serial monitor and controls
   run_dashboard.bat       double-click launcher

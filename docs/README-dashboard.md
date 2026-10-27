@@ -53,6 +53,8 @@ The web dashboard has four pages, reachable from the sidebar (a drawer on phones
 - **Firmware**: drag-and-drop upload of `NC_PAd.elf`/`.bin`, recovery mode, and step-by-step progress (enter bootloader, erase, write, verify, start). It flashes through the UART bootloader with the pad empty, the controller `IDLE` and the charger reachable over CAN. See [Bootloader/README.md](../Bootloader/README.md).
 - **Event log**: the last 1,000 controller and dashboard events with search, source filter, optional status lines, and download.
 
+On Android phones the **NC-Pad app** opens this dashboard full screen and adds the Pi address setting, firmware file picking and log saving. See [tools/android/README.md](../tools/android/README.md).
+
 Monitoring needs no PIN. Commands need **Unlock controls** in the top bar; the PIN is kept only for that browser tab. A light/dark theme toggle sits next to it.
 
 Code layout (`tools/pi/dashboard/`): `config.py` (environment settings), `serial_bridge.py` (MCU link and status parsing), `firmware.py` (background update job), `api.py` (`/api/*` endpoints, all commands re-checked against live state), `views.py` (pages), `templates/` and `static/` (CSS, JavaScript, icons; no internet access needed). `tools/pi/pi_dashboard.py` is the entry point the service runs.

@@ -166,6 +166,12 @@
       try { localStorage.setItem("ncpad.theme", root.dataset.theme); } catch (e) {}
       window.dispatchEvent(new Event("ncpad:theme"));
     });
+    // Inside the NC-Pad Android app: let the user change the Pi address.
+    if (window.NCPadAndroid) {
+      const btn = $("app-address");
+      btn.hidden = false;
+      btn.addEventListener("click", () => window.NCPadAndroid.changeAddress());
+    }
     const sidebar = $("sidebar"), scrim = $("scrim");
     const close = () => { sidebar.classList.remove("open"); scrim.hidden = true; };
     $("menu-btn").addEventListener("click", () => { sidebar.classList.add("open"); scrim.hidden = false; });
