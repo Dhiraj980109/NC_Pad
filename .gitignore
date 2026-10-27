@@ -1,6 +1,7 @@
 # STM32CubeIDE generated build output
 /Debug/
 /Release/
+/Bootloader/build/
 *.elf
 *.hex
 *.bin

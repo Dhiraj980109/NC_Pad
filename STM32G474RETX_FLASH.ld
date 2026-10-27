@@ -45,7 +45,9 @@ _Min_Stack_Size = 0x400; /* required amount of stack */
 MEMORY
 {
   RAM    (xrw)    : ORIGIN = 0x20000000,   LENGTH = 128K
-  FLASH    (rx)    : ORIGIN = 0x8000000,   LENGTH = 512K
+  /* 0x08000000-0x08007FFF: UART bootloader, 0x0807F000-0x0807FFFF: update
+     state page. See Bootloader/ncbl_layout.h. */
+  FLASH    (rx)    : ORIGIN = 0x8008000,   LENGTH = 476K
 }
 
 /* Sections */

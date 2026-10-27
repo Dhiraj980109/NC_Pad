@@ -76,7 +76,9 @@
 #include <stdlib.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <string.h>
 #include "npb_can.h"
+#include "../../Bootloader/ncbl_layout.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -242,6 +244,7 @@ static void printMenu(void);
 static bool readLine(UART_HandleTypeDef *uart, char *buf, uint16_t maxLen);
 static void Menu_Poll(void);
 static void Manual_ChargeStart(void);
+static void Enter_Bootloader(UART_HandleTypeDef *uart);
 static void WS2812_Init(void);
 static void WS2812_SetColor(uint8_t red, uint8_t green, uint8_t blue);
 static void WS2812_UpdateStatus(void);
@@ -955,6 +958,7 @@ static void printMenu(void)
     printf("5 - Manual relay FORWARD (R1+R4)\r\n");
     printf("6 - Manual relay REVERSE (R2+R3)\r\n");
     printf("7 - Manually restart charger (CHARGED_WAIT only)\r\n");
+    printf("UPDATE - Restart into firmware update bootloader (pad empty)\r\n");
     printf("(automatic sequence runs continuously; status every %u ms)\r\n",
            (unsigned)STATUS_PERIOD_MS);
     printf("======================================\r\n");
@@ -1091,6 +1095,48 @@ static void Manual_ChargeStart(void)
     }
 }
 
+/**
+  * @brief  Restarts into the UART bootloader for a firmware update. Called
+  *         from the service menu with the pad empty and the sequence idle.
+  *         The bootloader keeps relays and LEDs off and never starts CAN.
+  */
+static void Enter_Bootloader(UART_HandleTypeDef *uart)
+{
+    char line[16];
+
+    /* 'U' was the menu key; the rest of "UPDATE" confirms it so line
+       noise or a stray key cannot take the pad offline. */
+    printf("[UPDATE] Type PDATE and Enter to confirm firmware update\r\n");
+    if (!readLine(uart, line, sizeof(line)) || strcmp(line, "PDATE") != 0)
+    {
+        printf("[UPDATE] Cancelled\r\n");
+        return;
+    }
+
+    Relays_AllOff();
+    manualRelayOverride = false;
+    /* The open relays already isolate the pad, so an unconfirmed charger
+       (e.g. CAN not connected on the bench) does not block the update. */
+    if (!Sequence_ConfirmOperation(false))
+        printf("[UPDATE] Charger OFF not confirmed; relays are open, continuing\r\n");
+    if (seqState != SEQ_IDLE || Read_Polarity() != POLARITY_NONE)
+    {
+        printf("[UPDATE] Cancelled: pad is no longer empty\r\n");
+        return;
+    }
+
+    WS2812_SetColor(0U, 0U, 0U);
+    printf("[UPDATE] Restarting into bootloader\r\n");
+    HAL_Delay(20U);                                /* let the last bytes leave the UARTs */
+
+    /* Backup registers survive the system reset; the bootloader clears it. */
+    __HAL_RCC_PWR_CLK_ENABLE();
+    __HAL_RCC_RTCAPB_CLK_ENABLE();
+    SET_BIT(PWR->CR1, PWR_CR1_DBP);
+    TAMP->BKP0R = NCBL_ENTER_MAGIC;
+    NVIC_SystemReset();
+}
+
 static void Menu_Poll(void)
 {
     uint8_t command;
@@ -1157,6 +1203,10 @@ static void Menu_Poll(void)
             if (!Sequence_ConfirmOperation(false)) { printf("Charger must be confirmed OFF first.\r\n"); break; }
             NPB_ReadSettings();
             printMenu();
+            break;
+
+        case 'U':
+            Enter_Bootloader(commandUart);
             break;
 
         case '4':

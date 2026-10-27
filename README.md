@@ -6,10 +6,12 @@ STM32G474RE firmware for a drone landing-pad charger controller, with Windows an
 
 ```text
 Core/                   STM32 application and NPB CAN driver
+Bootloader/             UART bootloader for firmware updates from the Pi
 Drivers/                STM32 HAL, CMSIS, and Nucleo board support
 tools/charger_dashboard.py
                         Windows serial monitor and controls
 tools/pi_dashboard.py   Raspberry Pi Wi-Fi monitor and controls
+tools/pi_flash.py       Raspberry Pi firmware updater (via the UART bootloader)
 tools/README-dashboard.md
                         Dashboard setup, commands, and wiring notes
 NC_PAd.ioc              STM32CubeMX pin/peripheral configuration
@@ -46,6 +48,13 @@ sudo bash tools/install_pi_service.sh
 ```
 
 The installer enables `nc-pad-dashboard.service` at boot, sets the fixed control PIN `nc123`, and grants the `nc` account access to serial devices. Check it with `sudo systemctl status nc-pad-dashboard.service`; view logs with `sudo journalctl -u nc-pad-dashboard.service -f`. Open `http://<pi-address>:8080` from a device on the same trusted Wi-Fi/LAN; get the address with `hostname -I`. The service tries `/dev/serial0` first, then `/dev/ttyUSB*` and `/dev/ttyACM*`. Do not expose the dashboard port to the public internet.
+
+## Firmware updates from the Pi
+
+The app is linked at `0x08008000`, behind a 32 KB UART bootloader. After a one-time ST-LINK
+flash of both, the Pi can update the app over its UART link:
+`.venv/bin/python tools/pi_flash.py NC_PAd.elf`. See [Bootloader/README.md](Bootloader/README.md).
+A board without the bootloader will not start this app build.
 
 ## Current hardware defaults
 

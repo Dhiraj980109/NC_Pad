@@ -107,7 +107,9 @@
 /*!< Uncomment the following line if you need to relocate the vector table
      anywhere in Flash or Sram, else the vector table is kept at the automatic
      remap of boot address selected */
-/* #define USER_VECT_TAB_ADDRESS */
+/* The app runs behind the UART bootloader (Bootloader/ncbl_layout.h). */
+#define USER_VECT_TAB_ADDRESS
+#define VECT_TAB_OFFSET         0x00008000U
 
 #if defined(USER_VECT_TAB_ADDRESS)
 /*!< Uncomment the following line if you need to relocate your vector Table
