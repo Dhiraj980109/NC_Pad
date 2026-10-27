@@ -131,8 +131,10 @@ def enter_via_app(port: serial.Serial, bl: Bootloader, log: Callable[[str], None
     end = time.monotonic() + 3.0
     while "[UPDATE] Type PDATE" not in text:
         if time.monotonic() > end:
-            raise FlashError("app did not accept the UPDATE command. Is the pad empty and the state IDLE? "
-                             "If the app is not running, use --recover.")
+            raise FlashError("the controller did not answer the UPDATE command. If it reports IDLE with the "
+                             "pad empty, it is probably running firmware from before the bootloader: do the "
+                             "one-time ST-LINK setup (Bootloader/flash_stlink.sh) first. If the app is not "
+                             "running at all, use recovery mode.")
         text += read_text(port, 0.1)
 
     # The app polls its UART one byte at a time, so type slowly.
