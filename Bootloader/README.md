@@ -61,11 +61,11 @@ then attach the debugger. Do not use *full chip erase*: it removes the bootloade
 
 ## Updating from the Pi
 
-Copy the new `NC_PAd.elf` (or `.bin`) to the Pi, along with `tools/pi_flash.py` and
-`tools/ncbl_image.py`, then from `~/NC_PAd`:
+Copy the new `NC_PAd.elf` (or `.bin`) to the Pi, along with `tools/pi/pi_flash.py` and
+`tools/pi/ncbl_image.py`, then from `~/NC_PAd`:
 
 ```sh
-.venv/bin/python tools/pi_flash.py NC_PAd.elf
+.venv/bin/python tools/pi/pi_flash.py NC_PAd.elf
 ```
 
 The pad must be empty, the controller `IDLE`, and the charger reachable over CAN so it can
@@ -76,7 +76,7 @@ back, and starts the dashboard again.
 If the app is not running (bad image, stuck in bootloader after an interrupted update):
 
 ```sh
-.venv/bin/python tools/pi_flash.py NC_PAd.elf --recover
+.venv/bin/python tools/pi/pi_flash.py NC_PAd.elf --recover
 ```
 
 then power-cycle the board or press RESET when asked.

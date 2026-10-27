@@ -2,7 +2,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_DIR="$(cd -- "${SCRIPT_DIR}/.." && pwd)"
+PROJECT_DIR="$(cd -- "${SCRIPT_DIR}/../.." && pwd)"
 SERVICE_USER="${SUDO_USER:-$(id -un)}"
 SERVICE_GROUP="$(id -gn "${SERVICE_USER}")"
 SERVICE_FILE="/etc/systemd/system/nc-pad-dashboard.service"
@@ -31,7 +31,7 @@ WorkingDirectory=${PROJECT_DIR}
 Environment=NC_PAD_WEB_PIN=nc123
 Environment=NC_PAD_WEB_PORT=8080
 Environment=NC_PAD_SERIAL_PORT=/dev/serial0
-ExecStart=${PROJECT_DIR}/.venv/bin/python ${PROJECT_DIR}/tools/pi_dashboard.py
+ExecStart=${PROJECT_DIR}/.venv/bin/python ${PROJECT_DIR}/tools/pi/pi_dashboard.py
 Restart=always
 RestartSec=3
 

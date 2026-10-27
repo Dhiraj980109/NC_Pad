@@ -24,10 +24,10 @@ CV and CC are loaded from the NPB's read-back settings at startup and again befo
 3. Connect the Nucleo board, then launch the dashboard:
 
    ```powershell
-   py tools\charger_dashboard.py
+   py tools\windows\charger_dashboard.py
    ```
 
-   After installing the dependency, you can also double-click `run_dashboard.bat` in the project folder.
+   After installing the dependency, you can also double-click `tools\windows\run_dashboard.bat`.
 
 4. Select the board's COM port and click **Connect**. The serial settings are 115200 baud, 8 data bits, no parity, one stop bit.
 
@@ -43,7 +43,7 @@ sudo apt install -y python3-venv
 cd ~/NC_PAd
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
-sudo bash tools/install_pi_service.sh
+sudo bash tools/pi/install_pi_service.sh
 ```
 
 The installer enables the dashboard at boot with the fixed control PIN `nc123` and grants the `nc` account serial-device access. Find the Pi's LAN address with `hostname -I`, then open `http://<pi-address>:8080` from a phone or computer on the same network. Check service status with `sudo systemctl status nc-pad-dashboard.service`, or follow logs with `sudo journalctl -u nc-pad-dashboard.service -f`. Keep the Pi on a trusted network and do not forward port 8080 to the public internet. The MCU independently enforces its state, pad-presence, polarity, and charger-operation guards.

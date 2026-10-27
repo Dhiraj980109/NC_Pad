@@ -6,19 +6,23 @@ STM32G474RE firmware for a drone landing-pad charger controller, with Windows an
 
 ```text
 Core/                   STM32 application and NPB CAN driver
-Bootloader/             UART bootloader for firmware updates from the Pi
 Drivers/                STM32 HAL, CMSIS, and Nucleo board support
-tools/charger_dashboard.py
-                        Windows serial monitor and controls
-tools/pi_dashboard.py   Raspberry Pi Wi-Fi monitor and controls
-tools/pi_flash.py       Raspberry Pi firmware updater (via the UART bootloader)
-tools/README-dashboard.md
-                        Dashboard setup, commands, and wiring notes
 NC_PAd.ioc              STM32CubeMX pin/peripheral configuration
 STM32G474RETX_*.ld      MCU linker scripts
+Bootloader/             UART bootloader for firmware updates from the Pi
+tools/pi/               Raspberry Pi side
+  pi_dashboard.py         Wi-Fi monitor and controls
+  pi_flash.py             firmware updater (via the UART bootloader)
+  ncbl_image.py           firmware image checks (used by pi_flash.py and Bootloader/flash_stlink.sh)
+  install_pi_service.sh   installs the dashboard as a systemd service
+tools/windows/          Windows side
+  charger_dashboard.py    serial monitor and controls
+  run_dashboard.bat       double-click launcher
+docs/README-dashboard.md
+                        Dashboard setup, commands, and wiring notes
 ```
 
-Generated build output, local backups, Python caches, and local credentials are excluded from version control.
+The STM32CubeIDE project files (`.project`, `.cproject`, `.mxproject`, `NC_PAd.ioc`, linker scripts, `Core/`, `Drivers/`) must stay in the project root. Generated build output, local backups, Python caches, and local credentials are excluded from version control.
 
 ## Build the firmware
 
@@ -30,8 +34,10 @@ With Python installed, from the project directory:
 
 ```powershell
 py -m pip install -r requirements.txt
-py tools\charger_dashboard.py
+py tools\windows\charger_dashboard.py
 ```
+
+Or double-click `tools\windows\run_dashboard.bat`.
 
 Select the Nucleo's USB virtual COM port at 115200 baud and connect. Service controls require the MCU to report `IDLE` with the pad empty. Relay and manual charger controls retain the firmware-side safety interlocks.
 
@@ -44,7 +50,7 @@ sudo apt install -y python3-venv
 cd ~/NC_PAd
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
-sudo bash tools/install_pi_service.sh
+sudo bash tools/pi/install_pi_service.sh
 ```
 
 The installer enables `nc-pad-dashboard.service` at boot, sets the fixed control PIN `nc123`, and grants the `nc` account access to serial devices. Check it with `sudo systemctl status nc-pad-dashboard.service`; view logs with `sudo journalctl -u nc-pad-dashboard.service -f`. Open `http://<pi-address>:8080` from a device on the same trusted Wi-Fi/LAN; get the address with `hostname -I`. The service tries `/dev/serial0` first, then `/dev/ttyUSB*` and `/dev/ttyACM*`. Do not expose the dashboard port to the public internet.
@@ -53,7 +59,7 @@ The installer enables `nc-pad-dashboard.service` at boot, sets the fixed control
 
 The app is linked at `0x08008000`, behind a 32 KB UART bootloader. After a one-time ST-LINK
 flash of both, the Pi can update the app over its UART link:
-`.venv/bin/python tools/pi_flash.py NC_PAd.elf`. See [Bootloader/README.md](Bootloader/README.md).
+`.venv/bin/python tools/pi/pi_flash.py NC_PAd.elf`. See [Bootloader/README.md](Bootloader/README.md).
 A board without the bootloader will not start this app build.
 
 ## Current hardware defaults
@@ -67,4 +73,4 @@ A board without the bootloader will not start this app build.
 - Pi serial: USART1 TX/RX on PC4/PC5 (D1/D0), 115200 baud via Pi GPIO14/15 onboard UART
 - 30 WS2812B status LEDs: PA9 data output (external 5 V LED supply, common ground, 3.3 V to 5 V data buffer)
 
-The firmware's battery threshold is explicitly marked as a placeholder and must be set for the real pack. See [dashboard and wiring notes](tools/README-dashboard.md) for Pi setup, WS2812B level shifting, and dashboard behavior.
+The firmware's battery threshold is explicitly marked as a placeholder and must be set for the real pack. See [dashboard and wiring notes](docs/README-dashboard.md) for Pi setup, WS2812B level shifting, and dashboard behavior.

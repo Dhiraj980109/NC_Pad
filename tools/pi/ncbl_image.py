@@ -2,8 +2,8 @@
 """Firmware image checks shared by pi_flash.py and Bootloader/flash_stlink.sh.
 
 Command line (used by flash_stlink.sh):
-    python tools/ncbl_image.py app  Debug/NC_PAd.elf --bin app.bin --record record.bin
-    python tools/ncbl_image.py boot Bootloader/build/ncbl.elf
+    python tools/pi/ncbl_image.py app  Debug/NC_PAd.elf --bin app.bin --record record.bin
+    python tools/pi/ncbl_image.py boot Bootloader/build/ncbl.elf
 
 `app` checks that the image is linked at the app slot (0x08008000) with a
 plausible vector table, writes it padded to 8 bytes, and writes the 16-byte

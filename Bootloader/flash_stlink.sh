@@ -15,8 +15,8 @@ APP_ELF="${1:-Debug/NC_PAd.elf}"
 [ -f "$APP_ELF" ] || { echo "Build the app in STM32CubeIDE first ($APP_ELF)"; exit 1; }
 
 OUT=Bootloader/build
-"$PYTHON" tools/ncbl_image.py boot Bootloader/build/ncbl.elf
-"$PYTHON" tools/ncbl_image.py app "$APP_ELF" --bin "$OUT/app.bin" --record "$OUT/app_record.bin"
+"$PYTHON" tools/pi/ncbl_image.py boot Bootloader/build/ncbl.elf
+"$PYTHON" tools/pi/ncbl_image.py app "$APP_ELF" --bin "$OUT/app.bin" --record "$OUT/app_record.bin"
 
 # The record goes last: until it is written the bootloader will not start the app.
 "$CLI" -c port=SWD mode=UR \

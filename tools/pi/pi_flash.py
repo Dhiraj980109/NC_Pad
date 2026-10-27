@@ -2,9 +2,9 @@
 """Flash NC_PAd firmware from the Raspberry Pi through the UART bootloader.
 
 Usage (on the Pi, from the project folder):
-    .venv/bin/python tools/pi_flash.py Debug/NC_PAd.elf
-    .venv/bin/python tools/pi_flash.py NC_PAd.bin
-    .venv/bin/python tools/pi_flash.py NC_PAd.bin --recover   # app dead: power-cycle when asked
+    .venv/bin/python tools/pi/pi_flash.py Debug/NC_PAd.elf
+    .venv/bin/python tools/pi/pi_flash.py NC_PAd.bin
+    .venv/bin/python tools/pi/pi_flash.py NC_PAd.bin --recover   # app dead: power-cycle when asked
 
 The image must be linked for 0x08008000 (the app slot behind the bootloader).
 Needs ncbl_image.py from the same folder. The dashboard service is stopped
