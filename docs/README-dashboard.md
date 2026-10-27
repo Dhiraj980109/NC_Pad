@@ -46,11 +46,20 @@ python3 -m venv .venv
 sudo bash tools/pi/install_pi_service.sh
 ```
 
-The dashboard also has a **Firmware update** section: with the control PIN entered, upload `NC_PAd.elf` and the Pi flashes it through the UART bootloader (pad empty, controller `IDLE`, charger reachable over CAN). See [Bootloader/README.md](../Bootloader/README.md).
+The web dashboard has four pages, reachable from the sidebar (a drawer on phones):
+
+- **Overview**: battery voltage, pad polarity, controller and charger state, a 5-minute voltage chart with the 50.4 V limit, relay outputs, charge profile, and recent events.
+- **Controls**: an interlock checklist (link, live status, `IDLE`, pad empty, unlocked), CV/CC setpoints with charger read-back, relay selection with confirmation, and the guarded manual charge restart.
+- **Firmware**: drag-and-drop upload of `NC_PAd.elf`/`.bin`, recovery mode, and step-by-step progress (enter bootloader, erase, write, verify, start). It flashes through the UART bootloader with the pad empty, the controller `IDLE` and the charger reachable over CAN. See [Bootloader/README.md](../Bootloader/README.md).
+- **Event log**: the last 1,000 controller and dashboard events with search, source filter, optional status lines, and download.
+
+Monitoring needs no PIN. Commands need **Unlock controls** in the top bar; the PIN is kept only for that browser tab. A light/dark theme toggle sits next to it.
+
+Code layout (`tools/pi/dashboard/`): `config.py` (environment settings), `serial_bridge.py` (MCU link and status parsing), `firmware.py` (background update job), `api.py` (`/api/*` endpoints, all commands re-checked against live state), `views.py` (pages), `templates/` and `static/` (CSS, JavaScript, icons; no internet access needed). `tools/pi/pi_dashboard.py` is the entry point the service runs.
 
 The installer enables the dashboard at boot with the fixed control PIN `nc123` and grants the `nc` account serial-device access. Find the Pi's LAN address with `hostname -I`, then open `http://<pi-address>:8080` from a phone or computer on the same network. Check service status with `sudo systemctl status nc-pad-dashboard.service`, or follow logs with `sudo journalctl -u nc-pad-dashboard.service -f`. Keep the Pi on a trusted network and do not forward port 8080 to the public internet. The MCU independently enforces its state, pad-presence, polarity, and charger-operation guards.
 
-The page displays ADC voltage, polarity, controller/charger state, CV/CC settings, GPIO relay telemetry, and a voltage history. It supports the same service settings, relay selection, and guarded manual charge restart as the Windows dashboard.
+It supports the same service settings, relay selection, and guarded manual charge restart as the Windows dashboard.
 
 ## WS2812B status strip
 

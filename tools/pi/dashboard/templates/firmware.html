@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="grid grid-fw">
+  <article class="card">
+    <header class="card-head"><div><h2>Upload firmware</h2><p class="card-sub">NC_PAd.elf or NC_PAd.bin built for 0x08008000</p></div></header>
+
+    <label class="dropzone" id="dropzone">
+      <input type="file" id="fw-file" accept=".elf,.bin" hidden>
+      {{ icon('upload', 'icon icon-lg') }}
+      <span class="dz-title" id="dz-title">Drop a firmware file here, or click to browse</span>
+      <span class="dz-sub" id="dz-sub">The image is checked before anything is written</span>
+    </label>
+
+    <label class="toggle">
+      <input type="checkbox" id="fw-recover">
+      <span class="toggle-track"></span>
+      <span><b>Recovery mode</b><small>Use only when the app is not running. After starting, press RESET on the Nucleo.</small></span>
+    </label>
+
+    <ul class="checks checks-compact" id="fw-checks">
+      <li data-check="file">Firmware file selected</li>
+      <li data-check="unlocked">Controls unlocked</li>
+      <li data-check="ready">Controller IDLE with the pad empty</li>
+    </ul>
+
+    <button class="btn btn-danger btn-block" id="fw-start" disabled>{{ icon('chip') }}<span>Flash firmware</span></button>
+    <p class="hint">The pad is offline for about a minute. The charger must answer over CAN so it can be switched OFF first.</p>
+  </article>
+
+  <article class="card">
+    <header class="card-head"><div><h2>Update progress</h2><p class="card-sub" id="fw-file-info">No update has run since the dashboard started.</p></div>
+      <span class="tag" id="fw-status">Idle</span></header>
+
+    <ol class="stepper" id="stepper">
+      <li data-step="enter">Enter bootloader</li>
+      <li data-step="erase">Erase</li>
+      <li data-step="write">Write</li>
+      <li data-step="verify">Verify</li>
+      <li data-step="start">Start app</li>
+    </ol>
+    <div class="progress"><div class="progress-bar" id="fw-bar"></div></div>
+    <p class="fw-message" id="fw-message">—</p>
+    <ul class="fw-log mono" id="fw-log"></ul>
+  </article>
+</section>
+
+<section class="card">
+  <header class="card-head"><h2>How updates work</h2></header>
+  <div class="explain">
+    <div><b>1 · Check</b><p>The Pi verifies the image is linked for the application slot and has a valid vector table.</p></div>
+    <div><b>2 · Hand-over</b><p>The controller opens all relays, confirms the charger is OFF and restarts into the bootloader.</p></div>
+    <div><b>3 · Flash</b><p>The bootloader erases, writes and CRC-checks the image, then records it as valid.</p></div>
+    <div><b>4 · Start</b><p>On every boot the bootloader re-checks the CRC before starting the controller.</p></div>
+  </div>
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/firmware.js', v=app_version) }}"></script>{% endblock %}

@@ -1,0 +1,96 @@
+{% from "_icons.html" import icon %}<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ title }} · NC-Pad Charger</title>
+  <link rel="icon" href="{{ url_for('static', filename='img/favicon.svg', v=app_version) }}" type="image/svg+xml">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/dashboard.css', v=app_version) }}">
+  <script>
+    /* Apply the saved theme before first paint. */
+    try { var t = localStorage.getItem('ncpad.theme'); if (t) document.documentElement.dataset.theme = t; } catch (e) {}
+  </script>
+</head>
+<body data-page="{{ active }}">
+<div class="app">
+  <aside class="sidebar" id="sidebar">
+    <div class="brand">
+      <span class="brand-mark">{{ icon('bolt') }}</span>
+      <div>
+        <div class="brand-name">NC-Pad</div>
+        <div class="brand-sub">Charger controller</div>
+      </div>
+    </div>
+    <nav class="nav">
+      {% for endpoint, url, label, ic in pages %}
+      <a class="nav-item{% if endpoint == active %} active{% endif %}" href="{{ url_for('views.' ~ endpoint) }}"
+         {% if endpoint == active %}aria-current="page"{% endif %}>{{ icon(ic) }}<span>{{ label }}</span></a>
+      {% endfor %}
+    </nav>
+    <div class="sidebar-foot">
+      <div class="foot-row"><span>Link</span><span id="foot-device" class="mono">—</span></div>
+      <div class="foot-row"><span>Dashboard</span><span class="mono">v{{ app_version }}</span></div>
+    </div>
+  </aside>
+  <div class="scrim" id="scrim" hidden></div>
+
+  <div class="main">
+    <header class="topbar">
+      <button class="icon-btn menu-btn" id="menu-btn" aria-label="Open navigation">{{ icon('menu') }}</button>
+      <h1 class="page-title">{{ title }}</h1>
+      <div class="topbar-status">
+        <span class="pill" id="link-pill"><span class="dot"></span><span class="pill-text">Connecting</span></span>
+        <span class="pill pill-state" id="state-pill" title="Controller state">—</span>
+        <button class="icon-btn" id="theme-btn" aria-label="Toggle light or dark theme">
+          <span class="theme-dark">{{ icon('moon') }}</span><span class="theme-light">{{ icon('sun') }}</span>
+        </button>
+        <button class="btn btn-secondary lock-btn" id="lock-btn">
+          <span class="when-locked">{{ icon('lock') }}<span>Unlock controls</span></span>
+          <span class="when-unlocked">{{ icon('unlock') }}<span>Unlocked</span></span>
+        </button>
+      </div>
+    </header>
+
+    <div class="banner" id="banner" hidden role="status">
+      <span class="banner-icon">{{ icon('alert') }}</span><span id="banner-text"></span>
+    </div>
+
+    <main class="content">
+      {% block content %}{% endblock %}
+    </main>
+  </div>
+</div>
+
+<dialog class="dialog" id="pin-dialog">
+  <form method="dialog" id="pin-form">
+    <h2>Unlock controls</h2>
+    <p class="muted">Enter the control PIN configured on the Pi. It is kept only for this browser tab.</p>
+    <label class="field">
+      <span class="field-label">Control PIN</span>
+      <input type="password" id="pin-input" autocomplete="current-password" inputmode="numeric" required>
+    </label>
+    <p class="form-error" id="pin-error" hidden></p>
+    <div class="dialog-actions">
+      <button type="button" class="btn btn-secondary" value="cancel" id="pin-cancel">Cancel</button>
+      <button type="submit" class="btn btn-primary" id="pin-submit">Unlock</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog class="dialog" id="confirm-dialog">
+  <form method="dialog">
+    <h2 id="confirm-title">Confirm</h2>
+    <p class="muted" id="confirm-text"></p>
+    <div class="dialog-actions">
+      <button class="btn btn-secondary" value="cancel">Cancel</button>
+      <button class="btn btn-primary" value="ok" id="confirm-ok">Confirm</button>
+    </div>
+  </form>
+</dialog>
+
+<div class="toasts" id="toasts" aria-live="polite"></div>
+
+<script src="{{ url_for('static', filename='js/core.js', v=app_version) }}"></script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="card interlocks">
+  <header class="card-head">
+    <div>
+      <h2>Interlocks</h2>
+      <p class="card-sub">Service commands are accepted only when every check passes. The MCU re-checks each command before acting.</p>
+    </div>
+  </header>
+  <ul class="checks" id="checks">
+    <li data-check="link">Serial link to the MCU</li>
+    <li data-check="fresh">Live status (last 3 s)</li>
+    <li data-check="idle">Controller IDLE</li>
+    <li data-check="empty">Pad empty</li>
+    <li data-check="unlocked">Controls unlocked</li>
+  </ul>
+</section>
+
+<section class="grid grid-3">
+  <article class="card">
+    <header class="card-head"><div><h2>Charge profile</h2><p class="card-sub">NPB-1200-48 setpoints over CAN</p></div></header>
+    <dl class="kv kv-tight">
+      <div><dt>CV (read-back)</dt><dd id="cur-cv">—</dd></div>
+      <div><dt>CC (read-back)</dt><dd id="cur-cc">—</dd></div>
+    </dl>
+    <form class="setpoint" data-key="1">
+      <label class="field"><span class="field-label">Constant voltage</span>
+        <span class="input-unit"><input type="number" name="value" min="42" max="80" step="0.01" placeholder="42.00 – 80.00" required><span>V</span></span>
+      </label>
+      <button class="btn btn-primary" data-needs="service">Set CV</button>
+    </form>
+    <form class="setpoint" data-key="2">
+      <label class="field"><span class="field-label">Constant current</span>
+        <span class="input-unit"><input type="number" name="value" min="0" max="18" step="0.01" placeholder="0.00 – 18.00" required><span>A</span></span>
+      </label>
+      <button class="btn btn-primary" data-needs="service">Set CC</button>
+    </form>
+    <button class="btn btn-secondary btn-block" data-command="3" data-needs="service">{{ icon('refresh') }}<span>Read charger settings</span></button>
+  </article>
+
+  <article class="card">
+    <header class="card-head"><div><h2>Relay control</h2><p class="card-sub">Manual polarity selection for commissioning</p></div><span class="tag" id="ctl-relay-mode">—</span></header>
+    <div class="relay-actions">
+      <button class="btn btn-option" data-command="5" data-needs="relay" data-confirm="Close the FORWARD relay pair (R1 + R4)? The charger is confirmed OFF first.">
+        {{ icon('arrow-right') }}<span><b>Forward</b><small>R1 + R4</small></span></button>
+      <button class="btn btn-option" data-command="6" data-needs="relay" data-confirm="Close the REVERSE relay pair (R2 + R3)? The charger is confirmed OFF first.">
+        {{ icon('swap') }}<span><b>Reverse</b><small>R2 + R3</small></span></button>
+      <button class="btn btn-option btn-option-safe" data-command="4" data-needs="relay">
+        {{ icon('power') }}<span><b>All off</b><small>Return to automatic</small></span></button>
+    </div>
+    <p class="hint">Relays switch break-before-make. A newly landed drone cancels a pending manual selection.</p>
+  </article>
+
+  <article class="card">
+    <header class="card-head"><div><h2>Charging</h2><p class="card-sub">Restart after the charger reports FULL</p></div></header>
+    <p class="muted" id="manual-reason">Available in CHARGED_WAIT with a connected pack below 50.4 V.</p>
+    <button class="btn btn-primary btn-block" data-command="7" data-needs="manual"
+            data-confirm="Restart the charger for the connected pack?">{{ icon('bolt') }}<span>Restart charging</span></button>
+  </article>
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/controls.js', v=app_version) }}"></script>{% endblock %}

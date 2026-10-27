@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="card card-fill">
+  <header class="card-head log-toolbar">
+    <div class="toolbar-left">
+      <input type="search" id="log-search" class="search" placeholder="Filter events…" aria-label="Filter events">
+      <div class="segmented" role="group" aria-label="Source">
+        <button class="seg active" data-source="all">All</button>
+        <button class="seg" data-source="mcu">Controller</button>
+        <button class="seg" data-source="web">Dashboard</button>
+      </div>
+    </div>
+    <div class="toolbar-right">
+      <label class="check-inline"><input type="checkbox" id="log-status" > Show status lines</label>
+      <label class="check-inline"><input type="checkbox" id="log-follow" checked> Follow</label>
+      <button class="btn btn-secondary" id="log-download">{{ icon('download') }}<span>Download</span></button>
+    </div>
+  </header>
+  <div class="log-meta muted" id="log-meta">—</div>
+  <div class="log-view mono" id="log-view" tabindex="0"></div>
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/logs.js', v=app_version) }}"></script>{% endblock %}

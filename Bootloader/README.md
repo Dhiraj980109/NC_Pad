@@ -61,9 +61,10 @@ then attach the debugger. Do not use *full chip erase*: it removes the bootloade
 
 ## Updating from the Pi dashboard
 
-Open `http://<pi-address>:8080`, enter the control PIN, choose `NC_PAd.elf` (or `.bin`) under
-**Firmware update** and click **Upload and flash firmware**. The button is enabled only while
-the controller reports `IDLE` with the pad empty. The dashboard checks the file (same checks as
+Open `http://<pi-address>:8080`, click **Unlock controls** and enter the control PIN, then go to
+the **Firmware** page, drop `NC_PAd.elf` (or `.bin`) onto the upload area and click
+**Flash firmware**. The button is enabled only while the controller reports `IDLE` with the pad
+empty. The dashboard checks the file (same checks as
 below), pauses its serial monitor, flashes, shows progress, and resumes monitoring. Tick
 **Recovery mode** when the app is not running, then press RESET on the Nucleo.
 

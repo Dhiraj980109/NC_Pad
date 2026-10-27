@@ -11,7 +11,8 @@ NC_PAd.ioc              STM32CubeMX pin/peripheral configuration
 STM32G474RETX_*.ld      MCU linker scripts
 Bootloader/             UART bootloader for firmware updates from the Pi
 tools/pi/               Raspberry Pi side
-  pi_dashboard.py         Wi-Fi monitor and controls
+  pi_dashboard.py         web dashboard entry point (run by the systemd service)
+  dashboard/              Flask app: API, serial bridge, firmware updater, templates, static CSS/JS
   pi_flash.py             firmware updater (via the UART bootloader)
   ncbl_image.py           firmware image checks (used by pi_flash.py and Bootloader/flash_stlink.sh)
   install_pi_service.sh   installs the dashboard as a systemd service

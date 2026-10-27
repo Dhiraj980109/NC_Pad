@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="kpis">
+  <article class="card kpi">
+    <div class="kpi-head">{{ icon('battery') }}<span>Battery voltage</span></div>
+    <div class="kpi-value"><span id="kpi-voltage">—</span><span class="unit">V</span></div>
+    <div class="kpi-sub" id="kpi-voltage-sub">ADC —</div>
+  </article>
+  <article class="card kpi">
+    <div class="kpi-head">{{ icon('pad') }}<span>Pad</span></div>
+    <div class="kpi-value" id="kpi-polarity">—</div>
+    <div class="kpi-sub" id="kpi-polarity-sub">PB0 — · PB1 —</div>
+  </article>
+  <article class="card kpi">
+    <div class="kpi-head">{{ icon('cpu') }}<span>Controller</span></div>
+    <div class="kpi-value" id="kpi-state">—</div>
+    <div class="kpi-sub" id="kpi-state-sub">Relay mode —</div>
+  </article>
+  <article class="card kpi">
+    <div class="kpi-head">{{ icon('plug') }}<span>Charger</span></div>
+    <div class="kpi-value" id="kpi-charger">—</div>
+    <div class="kpi-sub" id="kpi-charger-sub">Output —</div>
+  </article>
+</section>
+
+<section class="grid grid-main">
+  <article class="card">
+    <header class="card-head">
+      <div>
+        <h2>Battery voltage</h2>
+        <p class="card-sub">Last 5 minutes · dashed line is the 50.4 V full-charge limit</p>
+      </div>
+      <div class="chart-stats">
+        <div><span class="muted">Min</span> <b id="chart-min">—</b></div>
+        <div><span class="muted">Max</span> <b id="chart-max">—</b></div>
+      </div>
+    </header>
+    <div class="chart-wrap"><canvas id="chart" aria-label="Battery voltage chart" role="img"></canvas>
+      <div class="chart-empty" id="chart-empty">Waiting for status data…</div></div>
+  </article>
+
+  <div class="stack">
+    <article class="card">
+      <header class="card-head"><h2>Relay outputs</h2><span class="tag" id="relay-mode">—</span></header>
+      <div class="relays">
+        <div class="relay-group">
+          <div class="relay-group-label">Forward pair</div>
+          <div class="relay" id="relay-1"><span class="lamp"></span><span>R1</span></div>
+          <div class="relay" id="relay-4"><span class="lamp"></span><span>R4</span></div>
+        </div>
+        <div class="relay-group">
+          <div class="relay-group-label">Reverse pair</div>
+          <div class="relay" id="relay-2"><span class="lamp"></span><span>R2</span></div>
+          <div class="relay" id="relay-3"><span class="lamp"></span><span>R3</span></div>
+        </div>
+      </div>
+      <p class="hint">Lamps show the MCU GPIO outputs, not contact feedback.</p>
+    </article>
+
+    <article class="card">
+      <header class="card-head"><h2>Charge profile</h2><a class="link" href="{{ url_for('views.controls') }}">Change</a></header>
+      <dl class="kv">
+        <div><dt>CV setpoint</dt><dd id="pf-cv">—</dd></div>
+        <div><dt>CC setpoint</dt><dd id="pf-cc">—</dd></div>
+        <div><dt>Output voltage</dt><dd id="pf-vout">—</dd></div>
+        <div><dt>Output current</dt><dd id="pf-iout">—</dd></div>
+      </dl>
+    </article>
+  </div>
+</section>
+
+<section class="card">
+  <header class="card-head"><h2>Recent events</h2><a class="link" href="{{ url_for('views.logs') }}">Open event log</a></header>
+  <ul class="events" id="events"><li class="muted">No events yet.</li></ul>
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/overview.js', v=app_version) }}"></script>{% endblock %}
