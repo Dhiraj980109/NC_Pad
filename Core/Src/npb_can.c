@@ -650,10 +650,10 @@ void NPB_ReadSettings(void)
     /* Output Current */
     if (NPB_ReadParameter(CMD_READ_IOUT, &value, 1000))
     {
-        /*
-         * The NPB response currently gives raw value = 0.
-         */
-        printf("Output Current: %u\r\n", value);
+        /* READ_IOUT uses 0.01 A units per the NPB CANBus protocol. */
+        printf("Output Current: %u.%02u A\r\n",
+               value / 100U,
+               value % 100U);
     }
     else
     {

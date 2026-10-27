@@ -35,20 +35,17 @@ Select the Nucleo's USB virtual COM port at 115200 baud and connect. Service con
 
 ## Raspberry Pi 4 dashboard
 
-Connect the Nucleo to the Pi over USB. On Raspberry Pi OS, install Python's virtual environment support, then run:
+Use the Raspberry Pi 4's onboard UART at 115200 baud. Wire Pi GPIO14 TXD (physical pin 8) to Nucleo D0 / PC5 / USART1_RX; Pi GPIO15 RXD (physical pin 10) to Nucleo D1 / PC4 / USART1_TX; and Pi GND (physical pin 6) to Nucleo GND. Use 3.3 V logic and do not connect either board's VCC/3V3 pin to the other. The Nucleo's existing Windows ST-LINK VCP remains on USART2. Enable the Pi serial hardware and disable its serial console with `sudo raspi-config` → Interface Options → Serial Port, then reboot. The dashboard prefers `/dev/serial0` and also supports USB serial adapters. On Raspberry Pi OS, install Python's virtual environment support, then run:
 
 ```sh
 sudo apt install -y python3-venv
-cd ~/NC_PAd/tools
+cd ~/NC_PAd
 python3 -m venv .venv
-. .venv/bin/activate
-python -m pip install -r ../requirements.txt
-export NC_PAD_SERIAL_PORT=/dev/ttyACM0
-export NC_PAD_WEB_PIN='choose-a-private-pin'
-python pi_dashboard.py
+.venv/bin/pip install -r requirements.txt
+sudo bash tools/install_pi_service.sh
 ```
 
-Open `http://<pi-address>:8080` from a device on the same trusted Wi-Fi/LAN. Find the Pi address with `hostname -I`. Set `NC_PAD_SERIAL_PORT` if the board uses a different device path. Without `NC_PAD_WEB_PIN`, the page remains monitor-only. Do not expose the dashboard port to the public internet.
+The installer enables `nc-pad-dashboard.service` at boot, sets the fixed control PIN `nc123`, and grants the `nc` account access to serial devices. Check it with `sudo systemctl status nc-pad-dashboard.service`; view logs with `sudo journalctl -u nc-pad-dashboard.service -f`. Open `http://<pi-address>:8080` from a device on the same trusted Wi-Fi/LAN; get the address with `hostname -I`. The service tries `/dev/serial0` first, then `/dev/ttyUSB*` and `/dev/ttyACM*`. Do not expose the dashboard port to the public internet.
 
 ## Current hardware defaults
 
@@ -57,7 +54,8 @@ Open `http://<pi-address>:8080` from a device on the same trusted Wi-Fi/LAN. Fin
 - Polarity inputs: PB0 and PB1
 - Relay outputs: PA4, PA5, PA6, and PA8
 - NPB charger CAN: FDCAN1 on PA11/PA12, external CAN transceiver
-- USB serial: USART2 / ST-Link virtual COM, 115200 baud
-- WS2812B status data: PA9
+- Windows serial: USART2 TX/RX on PA2/PA3, 115200 baud via ST-Link VCP
+- Pi serial: USART1 TX/RX on PC4/PC5 (D1/D0), 115200 baud via Pi GPIO14/15 onboard UART
+- 30 WS2812B status LEDs: PA9 data output (external 5 V LED supply, common ground, 3.3 V to 5 V data buffer)
 
 The firmware's battery threshold is explicitly marked as a placeholder and must be set for the real pack. See [dashboard and wiring notes](tools/README-dashboard.md) for Pi setup, WS2812B level shifting, and dashboard behavior.

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import glob
 import os
 import re
 import threading
@@ -17,7 +18,8 @@ except ImportError as exc:  # pragma: no cover - depends on deployment setup
 
 
 app = Flask(__name__)
-SERIAL_DEVICE = os.environ.get("NC_PAD_SERIAL_PORT", "/dev/ttyACM0")
+SERIAL_DEVICE_OVERRIDE = os.environ.get("NC_PAD_SERIAL_PORT", "").strip()
+SERIAL_DEVICE = SERIAL_DEVICE_OVERRIDE or "auto-detect (/dev/serial0, /dev/ttyUSB*, /dev/ttyACM*)"
 WEB_PIN = os.environ.get("NC_PAD_WEB_PIN", "")
 BAUD_RATE = 115200
 
@@ -32,7 +34,7 @@ STATUS_RE = re.compile(
 CV_RE = re.compile(r"CV Setting:\s*([\d.]+)\s*V")
 CC_RE = re.compile(r"CC Setting:\s*([\d.]+)\s*A")
 OUTPUT_V_RE = re.compile(r"Output Voltage:\s*(\d+)")
-OUTPUT_I_RE = re.compile(r"Output Current:\s*(\d+)")
+OUTPUT_I_RE = re.compile(r"Output Current:\s*([\d.]+)\s*A")
 
 
 class SerialBridge:
@@ -48,6 +50,7 @@ class SerialBridge:
         self.last_cc_readback_at = 0.0
         self.state: dict[str, object] = {
             "connected": False, "device": SERIAL_DEVICE, "raw": None,
+            "last_rx": None,
             "voltage": None, "pb0": None, "pb1": None, "polarity": "UNKNOWN",
             "controller_state": "UNKNOWN", "relays": None, "relay_mode": "UNKNOWN",
             "charger": "UNKNOWN", "cv": None, "cc": None,
@@ -58,15 +61,28 @@ class SerialBridge:
     def _run(self) -> None:
         while True:
             if self.port is None or not self.port.is_open:
-                try:
-                    self.port = serial.Serial(SERIAL_DEVICE, BAUD_RATE, timeout=0.25, write_timeout=1)
-                    with self.condition:
-                        self.state["connected"] = True
-                        self._add_line(f"Connected to {SERIAL_DEVICE} at {BAUD_RATE} baud")
-                except (serial.SerialException, OSError) as exc:
+                candidates = ([SERIAL_DEVICE_OVERRIDE] if SERIAL_DEVICE_OVERRIDE else
+                              (["/dev/serial0"] if os.path.exists("/dev/serial0") else []) +
+                              sorted(glob.glob("/dev/ttyUSB*")) + sorted(glob.glob("/dev/ttyACM*")))
+                connected = False
+                last_error = "No serial device found (/dev/serial0, /dev/ttyUSB*, or /dev/ttyACM*)"
+                for device in candidates:
+                    try:
+                        self.port = serial.Serial(device, BAUD_RATE, timeout=0.25, write_timeout=1)
+                        with self.condition:
+                            self.state["connected"] = True
+                            self.state["device"] = device
+                            self.state["last_rx"] = None
+                            self._add_line(f"Connected to {device} at {BAUD_RATE} baud")
+                        connected = True
+                        break
+                    except (serial.SerialException, OSError) as exc:
+                        last_error = str(exc)
+                if not connected:
                     with self.condition:
                         self.state["connected"] = False
-                        self.state["error"] = str(exc)
+                        self.state["device"] = SERIAL_DEVICE
+                        self.state["error"] = last_error
                     time.sleep(3)
                     continue
             try:
@@ -91,6 +107,7 @@ class SerialBridge:
         if not line:
             return
         with self.condition:
+            self.state["last_rx"] = time.time()
             match = STATUS_RE.search(line)
             if match:
                 (raw, voltage, pb0, pb1, polarity, state, r1, r2, r3, r4,
@@ -186,9 +203,9 @@ PAGE = r"""<!doctype html>
 <title>NC_PAd | Landing Pad Charger</title><style>
 :root{color-scheme:dark;--bg:#101820;--card:#1b2834;--muted:#9fb1c1;--line:#354754;--cyan:#48c7d8;--green:#5ce0ad;--amber:#ffd36e;--red:#ff8b84}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:#f5f8fb;font:15px system-ui,Segoe UI,sans-serif}header{display:flex;align-items:center;justify-content:space-between;padding:18px 24px;border-bottom:1px solid var(--line)}h1{font-size:22px;margin:0}small,.muted{color:var(--muted)}main{padding:18px;max-width:1600px;margin:auto}.grid{display:grid;grid-template-columns:repeat(4,minmax(160px,1fr));gap:12px}.card,section{background:var(--card);padding:16px;border-radius:8px}.label{font-size:12px;font-weight:700;color:var(--muted);text-transform:uppercase}.big{font-size:28px;font-weight:750;margin:7px 0}.layout{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:12px;margin-top:12px}canvas{width:100%;height:420px}h2{font-size:15px;color:var(--muted);margin:0 0 12px}button,input{font:inherit;border:1px solid #536675;border-radius:5px;padding:10px;background:#253440;color:white}button{cursor:pointer;width:100%;margin:4px 0}button:disabled{opacity:.4;cursor:not-allowed}.primary{background:#147d92;border-color:#147d92}.danger{background:#783c3c}.row{display:flex;gap:6px}.row>*{flex:1}.status{padding:6px 9px;border-radius:5px;background:#34414b;font-size:13px}.status.ok{background:#155f58}.note{padding:10px;background:#253440;border-radius:5px;color:var(--muted);line-height:1.4;margin:10px 0}.relays{display:grid;grid-template-columns:1fr 1fr;gap:12px;text-align:center;padding:12px}.lamp{width:22px;height:22px;border-radius:50%;display:inline-block;background:#53616d;border:2px solid #82909b}.lamp.on{background:#36d399;border-color:#a5f3d0}pre{height:190px;overflow:auto;white-space:pre-wrap;background:#0c1218;padding:10px;color:#c9d5df;border-radius:5px;font-size:12px}@media(max-width:900px){.grid{grid-template-columns:repeat(2,1fr)}.layout{grid-template-columns:1fr}}@media(max-width:520px){header{padding:14px}.grid{grid-template-columns:1fr 1fr}.big{font-size:21px}main{padding:10px}}
-</style></head><body><header><div><h1>Landing Pad Charger</h1><small>STM32 / NPB-1200-48 over Raspberry Pi Wi-Fi</small></div><span id="connection" class="status">Connecting…</span></header>
-<main><div class="grid"><div class="card"><div class="label">Battery voltage</div><div id="voltage" class="big">—</div><span id="raw" class="muted">ADC —</span></div><div class="card"><div class="label">Polarity</div><div id="polarity" class="big">—</div><span id="pins" class="muted">PB0 — PB1 —</span></div><div class="card"><div class="label">Controller state</div><div id="state" class="big">Waiting for data</div><span id="charger" class="muted">Charger —</span></div><div class="card"><div class="label">Charger profile</div><div id="cv" class="big">CV —</div><span id="cc" class="muted">CC —</span></div></div>
-<div class="layout"><section><h2>Battery voltage history</h2><canvas id="chart"></canvas><div class="row muted"><span>Output voltage: <b id="vout">—</b></span><span>Output current: <b id="iout">—</b></span></div></section><section><h2>Live state</h2><div id="note" class="note">Waiting for MCU status.</div><div id="relays" class="relays"></div><div class="note">Relay lamps show MCU GPIO outputs, not mechanical contact feedback.</div>
+</style></head><body><header><div><h1>Landing Pad Charger</h1><small>STM32 / NPB-1200-48 over Raspberry Pi Wi-Fi</small></div><span id="connection" class="status">Connectingâ€¦</span></header>
+<main><div class="grid"><div class="card"><div class="label">Battery voltage</div><div id="voltage" class="big">â€”</div><span id="raw" class="muted">ADC â€”</span></div><div class="card"><div class="label">Polarity</div><div id="polarity" class="big">â€”</div><span id="pins" class="muted">PB0 â€” PB1 â€”</span></div><div class="card"><div class="label">Controller state</div><div id="state" class="big">Waiting for data</div><span id="charger" class="muted">Charger â€”</span></div><div class="card"><div class="label">Charger profile</div><div id="cv" class="big">CV â€”</div><span id="cc" class="muted">CC â€”</span></div></div>
+<div class="layout"><section><h2>Battery voltage history</h2><canvas id="chart"></canvas><div class="row muted"><span>Output voltage: <b id="vout">â€”</b></span><span>Output current: <b id="iout">â€”</b></span></div></section><section><h2>Live state</h2><div id="note" class="note">Waiting for MCU status.</div><div id="relays" class="relays"></div><div class="note">Relay lamps show MCU GPIO outputs, not mechanical contact feedback.</div>
 <h2>Remote controls</h2><input id="pin" type="password" placeholder="Control PIN" autocomplete="current-password"><div class="note">Controls need NC_PAD_WEB_PIN configured on the Pi. MCU safety checks still apply.</div>
 <button onclick="send('3')">Read charger settings</button><div class="row"><input id="cvInput" type="number" min="42" max="80" step="0.01" placeholder="CV volts"><button onclick="setProfile('1','cvInput')">Set CV</button></div><div class="row"><input id="ccInput" type="number" min="0" max="18" step="0.01" placeholder="CC amps"><button onclick="setProfile('2','ccInput')">Set CC</button></div>
 <button class="primary" id="manual" onclick="send('7')">Start charging manually</button><button onclick="send('4')">All relays OFF / Auto</button><button onclick="send('5')">FORWARD (R1 + R4)</button><button onclick="send('6')">REVERSE (R2 + R3)</button><h2 style="margin-top:12px">Controller log</h2><pre id="log"></pre></section></div></main>
@@ -198,7 +215,46 @@ async function api(url,body){const r=await fetch(url,{method:body?'POST':'GET',h
 async function send(key){try{const d=await api('/api/command',{key});$('note').textContent=d.message||'Command sent.'}catch(e){$('note').textContent=e.message}}
 async function setProfile(key,id){const value=Number($(id).value);if(!Number.isFinite(value)){ $('note').textContent='Enter a valid value.';return }try{const d=await api('/api/profile',{key,value});$('note').textContent=d.message}catch(e){$('note').textContent=e.message}}
 function draw(points){const c=$('chart'),ctx=c.getContext('2d'),dpr=devicePixelRatio||1,w=c.clientWidth,h=c.clientHeight;c.width=w*dpr;c.height=h*dpr;ctx.scale(dpr,dpr);ctx.clearRect(0,0,w,h);const p=30,ph=h-p-12,pw=w-p-12;ctx.strokeStyle='#2c3c48';ctx.fillStyle='#718697';ctx.font='11px sans-serif';for(const tick of [0,20,40,60]){let y=h-p-tick/65*ph;ctx.beginPath();ctx.moveTo(p,y);ctx.lineTo(w-8,y);ctx.stroke();ctx.fillText(tick,4,y+4)}if(points.length){ctx.strokeStyle='#48c7d8';ctx.lineWidth=2;ctx.beginPath();points.forEach((v,i)=>{let x=p+i/Math.max(points.length-1,1)*pw,y=h-p-v.voltage/65*ph;i?ctx.lineTo(x,y):ctx.moveTo(x,y)});ctx.stroke();ctx.fillStyle='#48c7d8';ctx.fillText(points.at(-1).voltage.toFixed(2)+' V',w-60,18)}}
-function render(s){state=s;$('connection').textContent=s.connected?'Connected: '+s.device:'Disconnected: '+s.device;$('connection').className='status '+(s.connected?'ok':'');$('voltage').textContent=s.voltage==null?'—':s.voltage.toFixed(3)+' V';$('raw').textContent='ADC '+(s.raw??'—');$('polarity').textContent=s.polarity;$('pins').textContent='PB0 '+(s.pb0??'—')+'   PB1 '+(s.pb1??'—');$('state').textContent=(s.controller_state||'UNKNOWN').replaceAll('_',' ');$('charger').textContent='Charger: '+(s.charger||'UNKNOWN');$('cv').textContent='CV '+(s.cv==null?'—':s.cv.toFixed(2)+' V');$('cc').textContent='CC '+(s.cc==null?'—':s.cc.toFixed(2)+' A');$('vout').textContent=s.output_voltage==null?'—':s.output_voltage+' raw';$('iout').textContent=s.output_current==null?'—':s.output_current+' raw';let msg=s.controller_state==='FAULT_LATCHED'?'FAULT LATCHED — inspect controller log; relays should remain off.':s.controller_state==='CHARGED_WAIT'?'Charger reports FULL; the MCU is waiting for the charger restart threshold.':s.controller_state==='CHARGING'?'Charging is ongoing. Completion follows the charger FULL flag.':'Remote commands are guarded by MCU state and pad-presence checks.';$('note').textContent=msg;let lamps=(s.relays||[0,0,0,0]).map((v,i)=>'<div><span class="lamp '+(v?'on':'')+'"></span><br>R'+(i+1)+'</div>').join('');$('relays').innerHTML=lamps+'<div style="grid-column:1/-1" class="muted">GPIO outputs — '+s.relay_mode+'</div>';$('manual').disabled=!(s.connected&&s.controller_state==='CHARGED_WAIT'&&['FORWARD','REVERSE'].includes(s.polarity)&&s.voltage!=null&&s.voltage<50.4);$('log').textContent=(s.log||[]).slice(-100).join('\n');$('log').scrollTop=$('log').scrollHeight;draw(s.history||[])}
+function render(s){
+ state=s;
+ const now=Date.now()/1000;
+ const rxAge=s.last_rx==null?Infinity:now-s.last_rx;
+ const statusAge=s.updated==null?Infinity:now-s.updated;
+ const rxFresh=rxAge<3;
+ const statusFresh=statusAge<3;
+ let connectionText;
+ if(!s.connected) connectionText='Disconnected: '+s.device;
+ else if(!rxFresh) connectionText='Port open; no recent serial data';
+ else if(!statusFresh) connectionText='Serial bytes received; no valid status parsed';
+ else connectionText='Receiving: '+s.device;
+ $('connection').textContent=connectionText;
+ $('connection').className='status '+(rxFresh&&statusFresh?'ok':'');
+ $('voltage').textContent=s.voltage==null?'—':s.voltage.toFixed(3)+' V';
+ $('raw').textContent='ADC '+(s.raw??'—');
+ $('polarity').textContent=s.polarity;
+ $('pins').textContent='PB0 '+(s.pb0??'—')+'   PB1 '+(s.pb1??'—');
+ $('state').textContent=(s.controller_state||'UNKNOWN').replaceAll('_',' ');
+ $('charger').textContent='Charger: '+(s.charger||'UNKNOWN');
+ $('cv').textContent='CV '+(s.cv==null?'—':s.cv.toFixed(2)+' V');
+ $('cc').textContent='CC '+(s.cc==null?'—':s.cc.toFixed(2)+' A');
+ $('vout').textContent=s.output_voltage==null?'—':s.output_voltage+' raw';
+ $('iout').textContent=s.output_current==null?'—':Number(s.output_current).toFixed(2)+' A';
+ let msg;
+ if(!s.connected) msg='Serial port is disconnected.';
+ else if(!rxFresh) msg='The Pi opened the USB-TTL port, but no serial bytes are arriving. Check that the updated firmware is flashed, TX/RX are crossed, and the adapter is set to 115200 baud.';
+ else if(!statusFresh) msg='Serial bytes are arriving, but no valid MCU status line was parsed. Check the controller log and firmware status format.';
+ else if(s.controller_state==='FAULT_LATCHED') msg='FAULT LATCHED — inspect controller log; relays should remain off.';
+ else if(s.controller_state==='CHARGED_WAIT') msg='Charger reports FULL; the MCU is waiting for the charger restart threshold.';
+ else if(s.controller_state==='CHARGING') msg='Charging is ongoing. Completion follows the charger FULL flag.';
+ else msg='Remote commands are guarded by MCU state and pad-presence checks.';
+ $('note').textContent=msg;
+ let lamps=(s.relays||[0,0,0,0]).map((v,i)=>'<div><span class="lamp '+(v?'on':'')+'"></span><br>R'+(i+1)+'</div>').join('');
+ $('relays').innerHTML=lamps+'<div style="grid-column:1/-1" class="muted">GPIO outputs — '+s.relay_mode+'</div>';
+ $('manual').disabled=!(s.connected&&rxFresh&&statusFresh&&s.controller_state==='CHARGED_WAIT'&&['FORWARD','REVERSE'].includes(s.polarity)&&s.voltage!=null&&s.voltage<50.4);
+ $('log').textContent=(s.log||[]).slice(-100).join('\n');
+ $('log').scrollTop=$('log').scrollHeight;
+ draw(s.history||[])
+}
 async function poll(){try{render(await api('/api/state'))}catch(e){$('note').textContent=e.message}setTimeout(poll,1000)}window.addEventListener('resize',()=>state&&draw(state.history||[]));poll();
 </script></body></html>"""
 
@@ -253,7 +309,7 @@ def api_profile():
         return jsonify(error="Enter a numeric setting."), 400
     low, high = (42.0, 80.0) if key == "1" else (0.0, 18.0) if key == "2" else (None, None)
     if low is None or not low <= value <= high:
-        return jsonify(error="CV must be 42–80 V or CC must be 0–18 A."), 400
+        return jsonify(error="CV must be 42â€“80 V or CC must be 0â€“18 A."), 400
     if not controls_allowed(bridge.snapshot()):
         return jsonify(error="Profile changes require MCU IDLE state and an empty pad."), 409
     try:

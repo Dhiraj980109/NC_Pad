@@ -48,6 +48,7 @@
   *   Polarity sense REV (opto U2 out) -> PB1
   *   Relay 1 / 2 / 3 / 4               -> PA4 / PA5 / PA6 / PA8
   *   UART2 TX/RX                       -> PA2 / PA3 (ST-Link Virtual COM Port)
+  *   UART1 TX/RX                       -> PC4 / PC5 (Arduino D1 / D0, Pi SU109)
   *   FDCAN1 TX/RX                      -> PA11 / PA12 (set in CubeMX .ioc)
   *
   * FILES REQUIRED IN THE PROJECT
@@ -132,6 +133,7 @@ typedef enum {
 #define RELAY_GPIO_PORT GPIOA
 
 #define STATUS_PERIOD_MS 500U
+#define OUTPUT_CURRENT_POLL_INTERVAL_MS 2000U
 #define MENU_INPUT_TIMEOUT_MS 30000U
 
 /* ---- Battery / pack parameters -------------------------------------- */
@@ -175,6 +177,7 @@ ADC_HandleTypeDef hadc1;
 
 FDCAN_HandleTypeDef hfdcan1;
 
+UART_HandleTypeDef huart1;
 UART_HandleTypeDef huart2;
 
 /* USER CODE BEGIN PV */
@@ -200,6 +203,7 @@ static bool         manualRelayOverride = false;
 static bool         chargerStatusValid = false;
 static bool         chargerIsFull = false;
 static uint32_t     lastChargeStatusReadAt = 0U;
+static uint32_t     lastOutputCurrentReadAt = 0U;
 static uint32_t     lastManualChargeStartAt = 0U;
 static bool         manualChargeStartRequested = false;
 /* The charger retains its curve profile. Use its read-back as the source of
@@ -207,10 +211,11 @@ static bool         manualChargeStartRequested = false;
 static float        chargeTargetCvV = DEFAULT_CHARGE_TARGET_CV_V;
 static float        chargeTargetCcA = DEFAULT_CHARGE_TARGET_CC_A;
 
-/* One external WS2812B on PA9. PA9 is unused by the current .ioc pin map.
+/* 30 WS2812B LEDs in series on PA9. PA9 is unused by the current .ioc pin map.
  * Status colors: fault=yellow, charging=blinking green, charged=solid red. */
 #define WS2812_GPIO_PORT GPIOA
 #define WS2812_PIN       GPIO_PIN_9
+#define WS2812_LED_COUNT 30U
 #define WS2812_T0H_CYCLES 60U
 #define WS2812_T1H_CYCLES 120U
 #define WS2812_BIT_CYCLES 210U
@@ -223,6 +228,7 @@ void SystemClock_Config(void);
 static void MX_GPIO_Init(void);
 static void MX_ADC1_Init(void);
 static void MX_FDCAN1_Init(void);
+static void MX_USART1_UART_Init(void);
 static void MX_USART2_UART_Init(void);
 /* USER CODE BEGIN PFP */
 static bool ADC_SelectChannel(uint32_t channel);
@@ -233,7 +239,7 @@ static void Set_Relays(Polarity_t polarity);
 static void Relays_AllOff(void);
 static void Measure(void);
 static void printMenu(void);
-static bool readLine(char *buf, uint16_t maxLen);
+static bool readLine(UART_HandleTypeDef *uart, char *buf, uint16_t maxLen);
 static void Menu_Poll(void);
 static void Manual_ChargeStart(void);
 static void WS2812_Init(void);
@@ -249,12 +255,13 @@ static void Sequence_Run(void);
 /* USER CODE BEGIN 0 */
 
 /**
-  * @brief  Retargets printf to USART2 (ST-Link Virtual COM Port).
+  * @brief  Sends printf output to both the ST-Link console and Pi UART.
   */
 #ifdef __GNUC__
 int _write(int file, char *ptr, int len)
 {
-    HAL_UART_Transmit(&huart2, (uint8_t *)ptr, len, HAL_MAX_DELAY);
+    (void)HAL_UART_Transmit(&huart2, (uint8_t *)ptr, (uint16_t)len, HAL_MAX_DELAY);
+    (void)HAL_UART_Transmit(&huart1, (uint8_t *)ptr, (uint16_t)len, HAL_MAX_DELAY);
     return len;
 }
 #endif
@@ -469,9 +476,12 @@ static void WS2812_SetColor(uint8_t red, uint8_t green, uint8_t blue)
 {
     uint32_t primask = __get_PRIMASK();
     __disable_irq();
-    WS2812_WriteByte(green); /* WS2812B byte order is GRB. */
-    WS2812_WriteByte(red);
-    WS2812_WriteByte(blue);
+    for (uint32_t led = 0U; led < WS2812_LED_COUNT; ++led)
+    {
+        WS2812_WriteByte(green); /* WS2812B byte order is GRB. */
+        WS2812_WriteByte(red);
+        WS2812_WriteByte(blue);
+    }
     uint32_t resetStart = DWT->CYCCNT;
     WS2812_WaitCycles(resetStart, HAL_RCC_GetHCLKFreq() / 10000U); /* >80 us reset/latch */
     if (primask == 0U) __enable_irq();
@@ -505,6 +515,11 @@ static void WS2812_UpdateStatus(void)
     else if (seqState == SEQ_CHARGED_WAIT)
     {
         red = 255U;
+    }
+    else if (seqState == SEQ_IDLE)
+    {
+        red = 80U;
+        blue = 160U; /* purple while waiting in IDLE */
     }
     else
     {
@@ -949,7 +964,7 @@ static void printMenu(void)
   * @brief  Blocking read of one line (until Enter) with local echo and
   *         backspace support.
   */
-static bool readLine(char *buf, uint16_t maxLen)
+static bool readLine(UART_HandleTypeDef *uart, char *buf, uint16_t maxLen)
 {
     uint16_t idx = 0;
     uint8_t c;
@@ -966,7 +981,7 @@ static bool readLine(char *buf, uint16_t maxLen)
 
         /* Short receive timeout keeps the pad detector responsive while
            waiting for the service operator to finish typing. */
-        if (HAL_UART_Receive(&huart2, &c, 1, 100U) != HAL_OK)
+        if (HAL_UART_Receive(uart, &c, 1, 100U) != HAL_OK)
             continue;
 
         if (c == '\r' || c == '\n')
@@ -979,11 +994,11 @@ static bool readLine(char *buf, uint16_t maxLen)
         if ((c == 0x08 || c == 0x7F) && idx > 0) // backspace
         {
             idx--;
-            HAL_UART_Transmit(&huart2, (uint8_t *)"\b \b", 3, HAL_MAX_DELAY);
+            HAL_UART_Transmit(uart, (uint8_t *)"\b \b", 3, HAL_MAX_DELAY);
             continue;
         }
 
-        HAL_UART_Transmit(&huart2, &c, 1, HAL_MAX_DELAY); // local echo
+        HAL_UART_Transmit(uart, &c, 1, HAL_MAX_DELAY); // local echo
         buf[idx++] = (char)c;
     }
 
@@ -1080,8 +1095,17 @@ static void Menu_Poll(void)
 {
     uint8_t command;
     char line[32];
+    UART_HandleTypeDef *commandUart = NULL;
 
-    if (HAL_UART_Receive(&huart2, &command, 1, 0) != HAL_OK)
+    if (HAL_UART_Receive(&huart2, &command, 1, 0) == HAL_OK)
+    {
+        commandUart = &huart2;
+    }
+    else if (HAL_UART_Receive(&huart1, &command, 1, 0) == HAL_OK)
+    {
+        commandUart = &huart1;
+    }
+    if (commandUart == NULL)
         return;
 
     /* This non-blocking command is accepted with a connected pack only via
@@ -1102,7 +1126,7 @@ static void Menu_Poll(void)
         case '1':
             if (!Sequence_ConfirmOperation(false)) { printf("Charger must be confirmed OFF first.\r\n"); break; }
             printf("\r\nEnter voltage in V (42-80), then Enter:\r\n");
-            if (readLine(line, sizeof(line)))
+            if (readLine(commandUart, line, sizeof(line)))
             {
                 float requested = strtof(line, NULL);
                 if (NPB_SetVoltage(requested))
@@ -1117,7 +1141,7 @@ static void Menu_Poll(void)
         case '2':
             if (!Sequence_ConfirmOperation(false)) { printf("Charger must be confirmed OFF first.\r\n"); break; }
             printf("\r\nEnter current in A (0-18), then Enter:\r\n");
-            if (readLine(line, sizeof(line)))
+            if (readLine(commandUart, line, sizeof(line)))
             {
                 float requested = strtof(line, NULL);
                 if (NPB_SetCurrent(requested))
@@ -1209,6 +1233,7 @@ int main(void)
   MX_ADC1_Init();
   MX_FDCAN1_Init();
   MX_USART2_UART_Init();
+  MX_USART1_UART_Init();
   /* USER CODE BEGIN 2 */
 
   printf("[BOOT] Reset flags: BOR=%u PIN=%u SW=%u IWDG=%u WWDG=%u OBL=%u LPWR=%u\r\n",
@@ -1272,6 +1297,26 @@ int main(void)
           Measure();
           Sequence_Run();
           WS2812_UpdateStatus();
+
+          /* READ_IOUT reports hundredths of an amp. Poll slowly during an
+             active charge so the CAN transaction does not dominate the
+             control loop, then forward the engineering value to dashboards. */
+          if ((seqState == SEQ_CHARGING || seqState == SEQ_CHARGED_WAIT) &&
+              (HAL_GetTick() - lastOutputCurrentReadAt) >= OUTPUT_CURRENT_POLL_INTERVAL_MS)
+          {
+              uint16_t outputCurrentRaw = 0U;
+              lastOutputCurrentReadAt = HAL_GetTick();
+              if (NPB_ReadParameter(CMD_READ_IOUT, &outputCurrentRaw,
+                                    CHARGE_STATUS_READ_TIMEOUT_MS))
+              {
+                  printf("Output Current: %.2f A\r\n",
+                         (double)outputCurrentRaw / 100.0);
+              }
+              else
+              {
+                  printf("[NPB] Output current read failed\r\n");
+              }
+          }
 
           printf("ADC raw: %4u | Voltage: %.3f V | PB0: %u PB1: %u | Polarity: %-16s | State: %s | Relays: R1=%u R2=%u R3=%u R4=%u | Relay mode: %s | Charger: %s | VDDA: %.3f V\r\n",
                  readValue, (double)voltage,
@@ -1453,6 +1498,40 @@ static void MX_FDCAN1_Init(void)
 }
 
 /**
+  * @brief USART1 initialization for the Pi's SU109-TTL adapter on PC4/PC5.
+  */
+static void MX_USART1_UART_Init(void)
+{
+  huart1.Instance = USART1;
+  huart1.Init.BaudRate = 115200;
+  huart1.Init.WordLength = UART_WORDLENGTH_8B;
+  huart1.Init.StopBits = UART_STOPBITS_1;
+  huart1.Init.Parity = UART_PARITY_NONE;
+  huart1.Init.Mode = UART_MODE_TX_RX;
+  huart1.Init.HwFlowCtl = UART_HWCONTROL_NONE;
+  huart1.Init.OverSampling = UART_OVERSAMPLING_16;
+  huart1.Init.OneBitSampling = UART_ONE_BIT_SAMPLE_DISABLE;
+  huart1.Init.ClockPrescaler = UART_PRESCALER_DIV1;
+  huart1.AdvancedInit.AdvFeatureInit = UART_ADVFEATURE_NO_INIT;
+  if (HAL_UART_Init(&huart1) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  if (HAL_UARTEx_SetTxFifoThreshold(&huart1, UART_TXFIFO_THRESHOLD_1_8) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  if (HAL_UARTEx_SetRxFifoThreshold(&huart1, UART_RXFIFO_THRESHOLD_1_8) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  if (HAL_UARTEx_DisableFifoMode(&huart1) != HAL_OK)
+  {
+    Error_Handler();
+  }
+}
+
+/**
   * @brief USART2 Initialization Function
   * @param None
   * @retval None
@@ -1535,8 +1614,8 @@ static void MX_GPIO_Init(void)
   HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
 
   /* USER CODE BEGIN MX_GPIO_Init_2 */
-  /* NOTE: PA2/PA3 (USART2), PA0 (ADC) and the FDCAN pins (PA11/PA12) are
-     configured by the CubeMX-generated HAL_xxx_MspInit() functions, so
+  /* NOTE: PA2/PA3 (USART2), PC4/PC5 (USART1), PA0 (ADC), and FDCAN
+     pins (PA11/PA12) are configured by the CubeMX-generated HAL_xxx_MspInit() functions, so
      they are NOT set up again here. Only the pins CubeMX does not know
      about are below. */
 

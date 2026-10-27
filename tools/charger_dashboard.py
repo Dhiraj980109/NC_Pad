@@ -27,7 +27,7 @@ STATUS_RE = re.compile(
 CV_RE = re.compile(r"CV Setting:\s*([\d.]+)\s*V")
 CC_RE = re.compile(r"CC Setting:\s*([\d.]+)\s*A")
 OUTPUT_V_RE = re.compile(r"Output Voltage:\s*([\d.]+)")
-OUTPUT_I_RE = re.compile(r"Output Current:\s*([\d.]+)")
+OUTPUT_I_RE = re.compile(r"Output Current:\s*([\d.]+)\s*A")
 
 
 class ChargerDashboard(tk.Tk):
@@ -329,7 +329,7 @@ class ChargerDashboard(tk.Tk):
             (CV_RE, "CV", lambda value: f"{float(value):.2f} V"),
             (CC_RE, "CC", lambda value: f"{float(value):.2f} A"),
             (OUTPUT_V_RE, "VOUT", lambda value: f"{value} raw"),
-            (OUTPUT_I_RE, "IOUT", lambda value: f"{value} raw"),
+            (OUTPUT_I_RE, "IOUT", lambda value: f"{float(value):.2f} A"),
         ):
             setting = regex.search(line)
             if setting:
