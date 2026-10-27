@@ -1,0 +1,13 @@
+[Unit]
+Description=NC-Pad Wi-Fi fallback hotspot
+Wants=NetworkManager.service
+After=NetworkManager.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/ncpad-wifi-fallback
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

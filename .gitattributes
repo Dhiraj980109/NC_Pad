@@ -1,0 +1,5 @@
+# Files that run on the Raspberry Pi or in a Unix shell must keep LF line
+# endings, even when checked out on Windows.
+*.sh        text eol=lf
+*.service   text eol=lf
+gradlew     text eol=lf

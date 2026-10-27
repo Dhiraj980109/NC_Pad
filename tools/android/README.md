@@ -20,7 +20,9 @@ light/dark setting.
 3. On first launch enter the Pi address, e.g. `ncpad.local:8080`. If the phone cannot resolve
    `.local` names, use the Pi's IP address instead (`hostname -I` on the Pi), e.g. `192.168.88.32:8080`.
 
-The phone must be on the same Wi-Fi/LAN as the Pi. The dashboard is plain HTTP on the local
+The phone must be on the same Wi-Fi/LAN as the Pi. Where there is no Wi-Fi, the Pi runs its own
+**NC-Pad** hotspot: join it and use the address `10.42.0.1:8080`
+(see [docs/README-network.md](../../docs/README-network.md)). The dashboard is plain HTTP on the local
 network, so the app allows cleartext traffic; do not expose the Pi to the internet.
 
 ## Test status (v1.0)
