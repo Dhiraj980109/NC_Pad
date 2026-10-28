@@ -120,21 +120,24 @@ def read_text(port: serial.Serial, seconds: float) -> str:
 
 
 def enter_via_app(port: serial.Serial, bl: Bootloader, log: Callable[[str], None]) -> dict:
-    info = bl.hello()
-    if info:
-        return info                                      # already in the bootloader
-
     log("Asking the app to restart into the bootloader (pad must be empty, state IDLE)...")
+    # Send the single key before any multi-byte bootloader probe: a burst can
+    # overrun the app's one-byte-at-a-time UART polling (and, in firmware
+    # before the Menu_Poll overrun fix, leave its receiver deaf until reset).
+    # The bootloader ignores the 'U'.
     port.reset_input_buffer()
     port.write(b"U")
     text = ""
     end = time.monotonic() + 3.0
     while "[UPDATE] Type PDATE" not in text:
         if time.monotonic() > end:
-            raise FlashError("the controller did not answer the UPDATE command. If it reports IDLE with the "
-                             "pad empty, it is probably running firmware from before the bootloader: do the "
-                             "one-time ST-LINK setup (Bootloader/flash_stlink.sh) first. If the app is not "
-                             "running at all, use recovery mode.")
+            info = bl.hello()
+            if info:
+                return info                              # already in the bootloader
+            raise FlashError("the controller did not answer the UPDATE command. Press RESET on the Nucleo "
+                             "(or power-cycle it), wait for status to return and try again, or use recovery "
+                             "mode. A board without the bootloader needs the one-time ST-LINK setup "
+                             "(Bootloader/flash_stlink.sh).")
         text += read_text(port, 0.1)
 
     # The app polls its UART one byte at a time, so type slowly.

@@ -1144,6 +1144,13 @@ static void Menu_Poll(void)
     char line[32];
     UART_HandleTypeDef *commandUart = NULL;
 
+    /* Bytes arriving faster than this loop polls set the overrun flag, and
+       HAL's zero-timeout receive returns before it would clear it. While
+       ORE is set the USART drops every new byte, so clear receive errors
+       here or one burst would leave the UART deaf until reset. */
+    __HAL_UART_CLEAR_FLAG(&huart1, UART_CLEAR_OREF | UART_CLEAR_NEF | UART_CLEAR_FEF);
+    __HAL_UART_CLEAR_FLAG(&huart2, UART_CLEAR_OREF | UART_CLEAR_NEF | UART_CLEAR_FEF);
+
     if (HAL_UART_Receive(&huart2, &command, 1, 0) == HAL_OK)
     {
         commandUart = &huart2;
