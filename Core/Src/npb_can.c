@@ -632,12 +632,11 @@ void NPB_ReadSettings(void)
     /* Output Voltage */
     if (NPB_ReadParameter(CMD_READ_VOUT, &value, 1000))
     {
-        /*
-         * NOTE:
-         * The NPB response currently gives raw value = 65.
-         * We need to verify the scaling of READ_VOUT separately.
-         */
-        printf("Output Voltage: %u\r\n", value);
+        /* READ_VOUT uses 0.01 V units per the NPB CANBus protocol, like
+           READ_IOUT (a raw 65 with the output off reads as 0.65 V). */
+        printf("Output Voltage: %u.%02u V\r\n",
+               value / 100U,
+               value % 100U);
     }
     else
     {

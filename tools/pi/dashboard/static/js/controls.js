@@ -36,8 +36,10 @@
       if (!el.classList.contains("busy")) el.disabled = !allowed[el.dataset.needs];
     });
 
-    $("cur-cv").textContent = fmt(s.cv, 2, "V");
-    $("cur-cc").textContent = fmt(s.cc, 2, "A");
+    $("tgt-cv").textContent = fmt(s.cv_target, 2, "V");
+    $("tgt-cc").textContent = fmt(s.cc_target, 2, "A");
+    $("cur-cv").textContent = s.cv != null ? fmt(s.cv, 2, "V") : "Press Read";
+    $("cur-cc").textContent = s.cc != null ? fmt(s.cc, 2, "A") : "Press Read";
     const mode = $("ctl-relay-mode");
     mode.textContent = s.relay_mode || "—";
     mode.className = "tag " + (s.relay_mode === "MANUAL" ? "tone-warn" : s.relay_mode === "AUTO" ? "tone-ok" : "");

@@ -24,8 +24,14 @@ STATUS_RE = re.compile(
 )
 CV_RE = re.compile(r"CV Setting:\s*([\d.]+)\s*V")
 CC_RE = re.compile(r"CC Setting:\s*([\d.]+)\s*A")
-OUTPUT_V_RE = re.compile(r"Output Voltage:\s*(\d+)")
+OUTPUT_V_RE = re.compile(r"Output Voltage:\s*([\d.]+)\s*V")
 OUTPUT_I_RE = re.compile(r"Output Current:\s*([\d.]+)\s*A")
+# CV/CC targets: on every status line (firmware with "| Profile: ..."), at boot
+# ("Target charge profile: CV=.. V, CC=.. A") and when changed ("[PROFILE] ...").
+PROFILE_RE = re.compile(r"(?:Profile|Target charge profile):\s*CV=([\d.]+)\s*V,?\s*CC=([\d.]+)\s*A")
+PROFILE_CV_SAVED_RE = re.compile(r"Charge voltage target saved:\s*([\d.]+)\s*V")
+PROFILE_CC_SAVED_RE = re.compile(r"Charge current target saved:\s*([\d.]+)\s*A")
+CHARGING_STATES = ("CHARGING", "CHARGED_WAIT")
 
 STATUS_FRESH_S = 3.0
 LOG_LINES = 1000
@@ -62,7 +68,7 @@ class SerialBridge:
             "last_rx": None,
             "voltage": None, "pb0": None, "pb1": None, "polarity": "UNKNOWN",
             "controller_state": "UNKNOWN", "relays": None, "relay_mode": "UNKNOWN",
-            "charger": "UNKNOWN", "cv": None, "cc": None,
+            "charger": "UNKNOWN", "cv": None, "cc": None, "cv_target": None, "cc_target": None,
             "output_voltage": None, "output_current": None, "updated": None,
         }
         self._thread: threading.Thread | None = None
@@ -153,7 +159,14 @@ class SerialBridge:
                     "updated": time.time(),
                 })
                 self.history.append({"time": time.time(), "voltage": float(voltage)})
+                # Charger output readings only mean something while charging.
+                if state not in CHARGING_STATES:
+                    self.state.update(output_voltage=None, output_current=None)
+            profile = PROFILE_RE.search(line)
+            if profile:
+                self.state.update(cv_target=float(profile.group(1)), cc_target=float(profile.group(2)))
             for pattern, key in ((CV_RE, "cv"), (CC_RE, "cc"),
+                                 (PROFILE_CV_SAVED_RE, "cv_target"), (PROFILE_CC_SAVED_RE, "cc_target"),
                                  (OUTPUT_V_RE, "output_voltage"), (OUTPUT_I_RE, "output_current")):
                 found = pattern.search(line)
                 if found:

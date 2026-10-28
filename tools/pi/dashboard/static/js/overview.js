@@ -5,6 +5,7 @@
   const $ = (id) => document.getElementById(id);
   const WINDOW_S = 300;
   const LIMIT_V = 50.4;
+  const CHARGING_STATES = ["CHARGING", "CHARGED_WAIT"];
   let lastHistory = [];
 
   function setTone(el, tone) {
@@ -26,10 +27,20 @@
     setTone($("kpi-state"), d.live ? stateTone(s.controller_state) : "");
     $("kpi-state-sub").textContent = "Relay mode " + (s.relay_mode || "—").toLowerCase();
 
-    const charger = { FULL: "Full", NOT_FULL: "Charging", UNKNOWN: "Unknown" }[s.charger] || "—";
-    $("kpi-charger").textContent = d.live ? charger : "—";
-    setTone($("kpi-charger"), !d.live ? "" : s.charger === "FULL" ? "tone-ok" : s.charger === "UNKNOWN" ? "tone-warn" : "tone-accent");
-    $("kpi-charger-sub").textContent = "Output " + fmt(s.output_current, 2, "A");
+    // The firmware only reads the charger's status while charging; outside
+    // that, "UNKNOWN" just means the charger is switched off.
+    const charging = CHARGING_STATES.includes(s.controller_state);
+    let charger, tone;
+    if (!d.live) { charger = "—"; tone = ""; }
+    else if (s.charger === "FULL") { charger = "Full"; tone = "tone-ok"; }
+    else if (s.charger === "NOT_FULL") { charger = "Charging"; tone = "tone-accent"; }
+    else if (charging) { charger = "Starting"; tone = "tone-warn"; }
+    else { charger = "Off"; tone = ""; }
+    $("kpi-charger").textContent = charger;
+    setTone($("kpi-charger"), tone);
+    $("kpi-charger-sub").textContent = charging
+      ? `Output ${fmt(s.output_voltage, 2, "V")} · ${fmt(s.output_current, 2, "A")}`
+      : "Not charging";
 
     const relays = s.relays || [0, 0, 0, 0];
     relays.forEach((on, i) => $("relay-" + (i + 1)).classList.toggle("on", !!on));
@@ -37,10 +48,10 @@
     mode.textContent = s.relay_mode || "—";
     mode.className = "tag " + (s.relay_mode === "MANUAL" ? "tone-warn" : s.relay_mode === "AUTO" ? "tone-ok" : "");
 
-    $("pf-cv").textContent = fmt(s.cv, 2, "V");
-    $("pf-cc").textContent = fmt(s.cc, 2, "A");
-    $("pf-vout").textContent = s.output_voltage != null ? s.output_voltage + " raw" : "—";
-    $("pf-iout").textContent = fmt(s.output_current, 2, "A");
+    $("pf-cv").textContent = fmt(s.cv_target != null ? s.cv_target : s.cv, 2, "V");
+    $("pf-cc").textContent = fmt(s.cc_target != null ? s.cc_target : s.cc, 2, "A");
+    $("pf-vout").textContent = charging ? fmt(s.output_voltage, 2, "V") : "Charger off";
+    $("pf-iout").textContent = charging ? fmt(s.output_current, 2, "A") : "Charger off";
 
     renderEvents(s.log || []);
     lastHistory = s.history || [];

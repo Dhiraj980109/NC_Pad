@@ -1349,19 +1349,29 @@ int main(void)
           Sequence_Run();
           WS2812_UpdateStatus();
 
-          /* READ_IOUT reports hundredths of an amp. Poll slowly during an
-             active charge so the CAN transaction does not dominate the
-             control loop, then forward the engineering value to dashboards. */
+          /* READ_VOUT/READ_IOUT report hundredths of a volt/amp. Poll slowly
+             during an active charge so the CAN transactions do not dominate
+             the control loop, then forward engineering values to dashboards. */
           if ((seqState == SEQ_CHARGING || seqState == SEQ_CHARGED_WAIT) &&
               (HAL_GetTick() - lastOutputCurrentReadAt) >= OUTPUT_CURRENT_POLL_INTERVAL_MS)
           {
-              uint16_t outputCurrentRaw = 0U;
+              uint16_t outputRaw = 0U;
               lastOutputCurrentReadAt = HAL_GetTick();
-              if (NPB_ReadParameter(CMD_READ_IOUT, &outputCurrentRaw,
+              if (NPB_ReadParameter(CMD_READ_VOUT, &outputRaw,
+                                    CHARGE_STATUS_READ_TIMEOUT_MS))
+              {
+                  printf("Output Voltage: %.2f V\r\n",
+                         (double)outputRaw / 100.0);
+              }
+              else
+              {
+                  printf("[NPB] Output voltage read failed\r\n");
+              }
+              if (NPB_ReadParameter(CMD_READ_IOUT, &outputRaw,
                                     CHARGE_STATUS_READ_TIMEOUT_MS))
               {
                   printf("Output Current: %.2f A\r\n",
-                         (double)outputCurrentRaw / 100.0);
+                         (double)outputRaw / 100.0);
               }
               else
               {
@@ -1369,7 +1379,9 @@ int main(void)
               }
           }
 
-          printf("ADC raw: %4u | Voltage: %.3f V | PB0: %u PB1: %u | Polarity: %-16s | State: %s | Relays: R1=%u R2=%u R3=%u R4=%u | Relay mode: %s | Charger: %s | VDDA: %.3f V\r\n",
+          /* "Profile" is the CV/CC target the sequence writes to the charger
+             before each charge; dashboards show it without a separate read. */
+          printf("ADC raw: %4u | Voltage: %.3f V | PB0: %u PB1: %u | Polarity: %-16s | State: %s | Relays: R1=%u R2=%u R3=%u R4=%u | Relay mode: %s | Charger: %s | VDDA: %.3f V | Profile: CV=%.2f V CC=%.2f A\r\n",
                  readValue, (double)voltage,
                  (unsigned)(HAL_GPIO_ReadPin(POLARITY_GPIO_PORT, POLARITY_FWD_PIN) == GPIO_PIN_SET),
                  (unsigned)(HAL_GPIO_ReadPin(POLARITY_GPIO_PORT, POLARITY_REV_PIN) == GPIO_PIN_SET),
@@ -1380,7 +1392,8 @@ int main(void)
                  (unsigned)((RELAY_GPIO_PORT->ODR & RELAY4_PIN) != 0U),
                  manualRelayOverride ? "MANUAL" : "AUTO",
                  !chargerStatusValid ? "UNKNOWN" : (chargerIsFull ? "FULL" : "NOT_FULL"),
-                 (double)vddaVoltage);
+                 (double)vddaVoltage,
+                 (double)chargeTargetCvV, (double)chargeTargetCcA);
 
           lastStatus = HAL_GetTick();
       }
