@@ -15,7 +15,7 @@ from .history import History
 from .serial_bridge import SerialBridge
 from .views import views
 
-__version__ = "2.3"
+__version__ = "2.4"
 
 
 def create_app(settings: Settings | None = None, start_serial: bool = True) -> Flask:

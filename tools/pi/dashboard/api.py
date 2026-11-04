@@ -15,6 +15,7 @@ from flask import Blueprint, Response, current_app, jsonify, request
 
 from ncbl_image import ImageError, load_app
 
+from . import curve as curves
 from .config import Settings
 from .firmware import FirmwareJob
 from .history import History
@@ -183,6 +184,98 @@ def profile():
     name = "CV" if key == "1" else "CC"
     unit = "V" if key == "1" else "A"
     return jsonify(ok=True, message=f"{name} set to {value:.2f} {unit} and confirmed by the charger.")
+
+
+# -- charge curve -------------------------------------------------------------
+
+@api.get("/curve/meta")
+def curve_meta():
+    return jsonify(cc=curves.CC_RANGE, tc=curves.TC_RANGE, voltage=curves.VOLTAGE_RANGE,
+                   timeout=curves.TIMEOUT_RANGE, defaults=curves.Curve().to_dict())
+
+
+def posted_curve() -> curves.Curve:
+    return curves.Curve.from_dict((request.get_json(silent=True) or {}).get("curve"))
+
+
+@api.post("/curve/check")
+def curve_check():
+    try:
+        c = posted_curve()
+    except ValueError as exc:
+        return jsonify(problems=[str(exc)], warnings=[])
+    return jsonify(problems=c.problems(), warnings=c.warnings(MANUAL_START_MAX_V))
+
+
+@api.post("/curve/parse")
+def curve_parse():
+    try:
+        c, client, project = curves.parse_csv(str((request.get_json(silent=True) or {}).get("text", "")))
+    except ValueError as exc:
+        return error(str(exc), 400)
+    return jsonify(curve=c.to_dict(), client=client, project=project)
+
+
+@api.post("/curve/csv")
+def curve_csv():
+    body = request.get_json(silent=True) or {}
+    try:
+        c = posted_curve()
+    except ValueError as exc:
+        return error(str(exc), 400)
+    project = str(body.get("project", ""))
+    name = "".join(ch if ch.isalnum() else "-" for ch in project).strip("-") or "npb-1200-48-curve"
+    return jsonify(text=curves.to_csv(c, str(body.get("client", "")), project), filename=f"{name}.csv")
+
+
+@api.post("/curve/read")
+def curve_read():
+    problem = check_pin()
+    if problem:
+        return error(problem, 403)
+    s = services()
+    if not settings_allowed(s.bridge.snapshot(log_lines=0)):
+        return error("Reading the charger needs IDLE with an empty pad, or a manual stop.", 409)
+    try:
+        return jsonify(ok=True, curve=s.bridge.curve_read())
+    except TimeoutError as exc:
+        return error(str(exc), 504)
+    except ValueError as exc:
+        return error(str(exc), 502)
+    except (RuntimeError, serial.SerialException, OSError) as exc:
+        return error(str(exc), 503)
+
+
+@api.post("/curve/write")
+def curve_write():
+    problem = check_pin()
+    if problem:
+        return error(problem, 403)
+    s = services()
+    try:
+        c = posted_curve()
+    except ValueError as exc:
+        return error(str(exc), 400)
+    problems = c.problems()
+    if problems:
+        return error(" ".join(problems), 400)
+    warnings = c.warnings(MANUAL_START_MAX_V)
+    if warnings and (request.get_json(silent=True) or {}).get("acknowledged") is not True:
+        return error(" ".join(warnings), 409)
+    if not settings_allowed(s.bridge.snapshot(log_lines=0)):
+        return error("Writing the charger needs IDLE with an empty pad, or a manual stop.", 409)
+    try:
+        power_cycle = s.bridge.curve_write(c.to_line())
+    except TimeoutError as exc:
+        return error(str(exc), 504)
+    except ValueError as exc:
+        return error(str(exc), 502)
+    except (RuntimeError, serial.SerialException, OSError) as exc:
+        return error(str(exc), 503)
+    message = "Curve written and verified by the charger."
+    if power_cycle:
+        message += " Mode settings changed: cycle the charger's AC power for them to take effect."
+    return jsonify(ok=True, message=message, power_cycle=power_cycle)
 
 
 # -- firmware -----------------------------------------------------------------

@@ -183,7 +183,7 @@ body.unlocked .lock-btn { border-color: color-mix(in srgb, var(--ok) 45%, transp
 
 .field { display: grid; gap: 6px; }
 .field-label { font-size: 12.5px; font-weight: 600; color: var(--text-2); }
-input[type="number"], input[type="password"], input[type="search"], input[type="text"] {
+input[type="number"], input[type="password"], input[type="search"], input[type="text"], select {
   width: 100%; height: 38px; padding: 0 11px; border-radius: var(--radius-sm); border: 1px solid var(--border-strong);
   background: var(--surface); color: var(--text); font: 14px var(--font);
 }
@@ -340,6 +340,30 @@ input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px 
 .src-mcu { background: var(--accent-soft); color: var(--accent); }
 .src-web { background: var(--info-soft); color: var(--info); }
 
+/* charge curve */
+.curve-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.curve-warnings { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+.curve-warnings li { padding: 8px 12px; border-radius: var(--radius-sm); font-size: 13px; font-weight: 550; color: var(--text); }
+.curve-warnings .tone-bad { background: var(--bad-soft); }
+.curve-warnings .tone-warn { background: var(--warn-soft); }
+.curve-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); }
+.curve-side { display: grid; gap: 18px; align-content: start; min-width: 0; }
+.curve-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: end; }
+.curve-timeout { grid-column: 1 / -1; display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 10px; align-items: center; }
+.curve-enable { grid-column: 1 / -1; white-space: normal; }
+.curve-off { opacity: 0.45; }
+.curve-table-wrap { overflow-x: auto; }
+.curve-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.curve-table th { text-align: left; color: var(--muted); font-weight: 600; font-size: 12px; padding: 4px 8px; border-bottom: 1px solid var(--border); }
+.curve-table td { padding: 5px 8px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+.curve-table tr.curve-diff td { background: var(--warn-soft); }
+.curve-grid-line { stroke: var(--chart-grid); stroke-width: 1; }
+.curve-line { fill: none; stroke: var(--chart-line); stroke-width: 2; stroke-linejoin: round; }
+.curve-dot { fill: var(--chart-line); stroke: var(--surface); stroke-width: 2; }
+.curve-axis { fill: var(--chart-label); font-size: 11px; }
+.curve-label { fill: var(--text); font-size: 12px; font-weight: 600; }
+.curve-panel-title { fill: var(--text-2); font-size: 12px; font-weight: 650; }
+
 /* dialogs & toasts */
 .dialog { border: 1px solid var(--border); border-radius: 14px; padding: 22px; width: min(400px, calc(100vw - 32px)); background: var(--surface); color: var(--text); box-shadow: var(--shadow-lg); }
 .dialog::backdrop { background: rgba(5, 10, 20, 0.55); backdrop-filter: blur(2px); }
@@ -357,7 +381,7 @@ input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px 
 /* ---------- responsive ---------- */
 @media (max-width: 1180px) {
   .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .grid-main, .grid-3, .grid-fw { grid-template-columns: minmax(0, 1fr); }
+  .grid-main, .grid-3, .grid-fw, .curve-grid { grid-template-columns: minmax(0, 1fr); }
   .explain { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 860px) {
@@ -373,6 +397,7 @@ input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px 
   .toolbar-left { width: 100%; }
 }
 @media (max-width: 520px) {
+  .curve-form { grid-template-columns: minmax(0, 1fr); }
   .kpis { gap: 12px; }
   .kpi-value { font-size: 22px; }
   .card { padding: 14px; }

@@ -13,6 +13,7 @@ from collections import deque
 import serial
 
 from .config import Settings
+from .curve import Curve
 from .history import History
 
 STATUS_RE = re.compile(
@@ -32,10 +33,18 @@ OUTPUT_I_RE = re.compile(r"Output Current:\s*([\d.]+)\s*A")
 PROFILE_RE = re.compile(r"(?:Profile|Target charge profile):\s*CV=([\d.]+)\s*V,?\s*CC=([\d.]+)\s*A")
 PROFILE_CV_SAVED_RE = re.compile(r"Charge voltage target saved:\s*([\d.]+)\s*V")
 PROFILE_CC_SAVED_RE = re.compile(r"Charge current target saved:\s*([\d.]+)\s*A")
+CURVE_READ_RE = re.compile(
+    r"\[CURVE\] READ OK cc=(\d+) tc=(\d+) cv=(\d+) fv=(\d+) cct=(\d+) cvt=(\d+) fvt=(\d+) "
+    r"cfg=(\d+) status=(\d+) restart=(\d+)")
+CURVE_WRITE_RE = re.compile(r"\[CURVE\] WRITE (OK|FAIL|REFUSED)\s*(.*)")
+NPB_ID_RE = re.compile(r"\[NPB-ID\] (.*)")
 CHARGING_STATES = ("CHARGING", "CHARGED_WAIT")
 NOT_STOPPABLE_STATES = ("IDLE", "MANUAL_STOP", "FAULT_LATCHED", "UNKNOWN")
 
 STATUS_FRESH_S = 3.0
+CURVE_REPORT_S = 8.0          # identity + curve reads, or their timeouts
+CURVE_PROMPT_S = 6.0          # the MCU first confirms the charger OFF
+CURVE_WRITE_S = 15.0          # model check plus up to 8 verified registers
 LOG_LINES = 1000
 HISTORY_POINTS = 600          # 5 minutes at the MCU's 500 ms status period
 
@@ -79,6 +88,11 @@ class SerialBridge:
         self.last_current_prompt_at = 0.0
         self.last_cv_readback_at = 0.0
         self.last_cc_readback_at = 0.0
+        self.curve_lock = threading.Lock()       # one curve transaction at a time
+        self.last_curve_ready_at = 0.0
+        self.last_curve_report_at = 0.0
+        self.last_curve_read_failed_at = 0.0
+        self.last_curve_result: tuple[float, str, str] = (0.0, "", "")
         self.state: dict[str, object] = {
             "connected": False, "device": settings.serial_description, "raw": None,
             "last_rx": None,
@@ -86,6 +100,7 @@ class SerialBridge:
             "controller_state": "UNKNOWN", "relays": None, "relay_mode": "UNKNOWN",
             "charger": "UNKNOWN", "cv": None, "cc": None, "cv_target": None, "cc_target": None,
             "output_voltage": None, "output_current": None, "updated": None,
+            "curve": None, "npb_identity": None,
         }
         self._thread: threading.Thread | None = None
 
@@ -195,11 +210,32 @@ class SerialBridge:
                         self.last_cv_readback_at = time.monotonic()
                     elif key == "cc":
                         self.last_cc_readback_at = time.monotonic()
+            self._process_curve(line)
             if "Enter voltage in V" in line:
                 self.last_voltage_prompt_at = time.monotonic()
             elif "Enter current in A" in line:
                 self.last_current_prompt_at = time.monotonic()
             self._add_line(line)
+
+    def _process_curve(self, line: str) -> None:
+        identity = NPB_ID_RE.search(line)
+        if identity:
+            pairs = (part.split("=", 1) for part in identity.group(1).split("|") if "=" in part)
+            self.state["npb_identity"] = {key: value.strip() for key, value in pairs}
+        report = CURVE_READ_RE.search(line)
+        if report:
+            *registers, status, restart = (int(value) for value in report.groups())
+            self.state["curve"] = dict(Curve.from_registers(*registers).to_dict(), status=status,
+                                       restart_v=restart / 100, config=registers[-1])
+            self.last_curve_report_at = time.monotonic()
+        elif "[CURVE] READ FAIL" in line:
+            self.last_curve_read_failed_at = time.monotonic()
+        elif "[CURVE] READY" in line:
+            self.last_curve_ready_at = time.monotonic()
+        else:
+            result = CURVE_WRITE_RE.search(line)
+            if result:
+                self.last_curve_result = (time.monotonic(), result.group(1), result.group(2).strip())
 
     # -- public API ----------------------------------------------------------
 
@@ -252,6 +288,73 @@ class SerialBridge:
             raise RuntimeError("MCU serial connection is not available")
         self.port.write(data)
         self.port.flush()
+
+    def _wait_until(self, predicate, timeout: float, message: str) -> None:
+        deadline = time.monotonic() + timeout
+        while not predicate():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError(message)
+            self.condition.wait(timeout=remaining)
+
+    def _wait_curve_report(self, started_at: float) -> None:
+        self._wait_until(lambda: max(self.last_curve_report_at, self.last_curve_read_failed_at) >= started_at,
+                         CURVE_REPORT_S, "Timed out waiting for the charger curve report")
+        if self.last_curve_report_at < started_at:
+            raise ValueError("The charger did not answer the curve read. Check the CAN link.")
+
+    def curve_read(self) -> dict[str, object]:
+        """Asks the MCU for the charger's curve and identity."""
+        if not self.curve_lock.acquire(blocking=False):
+            raise RuntimeError("Another charger read or write is already running.")
+        try:
+            with self.condition:
+                if not self.state["connected"] or self.port is None:
+                    raise RuntimeError("MCU serial connection is not available")
+                started_at = time.monotonic()
+                self._write(b"C")
+                self._add_line("Sent curve read", "web")
+                self._wait_curve_report(started_at)
+                return dict(self.state["curve"])
+        finally:
+            self.curve_lock.release()
+
+    def curve_write(self, line: str) -> bool:
+        """Sends a write line only after the MCU's prompt: outside that prompt its
+        digits would be menu keys. Returns True if the charger needs an AC power
+        cycle. Raises ValueError with the MCU's reason when it refuses or fails."""
+        if not self.curve_lock.acquire(blocking=False):
+            raise RuntimeError("Another charger read or write is already running.")
+        try:
+            with self.condition:
+                if not self.state["connected"] or self.port is None:
+                    raise RuntimeError("MCU serial connection is not available")
+                started_at = time.monotonic()
+                self._write(b"W")
+                self._add_line("Sent curve write", "web")
+                self._wait_until(lambda: self.last_curve_ready_at >= started_at or
+                                 self.last_curve_result[0] >= started_at,
+                                 CURVE_PROMPT_S, "Timed out waiting for the MCU curve prompt")
+                if self.last_curve_ready_at >= started_at:
+                    self._write(line.encode("ascii") + b"\r")
+                    self._add_line(f"Entered curve {line}", "web")
+                    self._wait_until(lambda: self.last_curve_result[0] >= started_at,
+                                     CURVE_WRITE_S, "Timed out waiting for the curve write result")
+                _, outcome, detail = self.last_curve_result
+                # The MCU reports the curve after every write, even a failed one.
+                try:
+                    self._wait_curve_report(started_at)
+                except (TimeoutError, ValueError):
+                    if outcome == "OK":
+                        raise
+                if outcome == "REFUSED":
+                    raise ValueError(f"The MCU refused the curve: {detail}. Nothing was changed.")
+                if outcome == "FAIL":
+                    raise ValueError(f"The write stopped at {detail}; earlier settings were changed. "
+                                     "The Charger column shows what the charger now holds.")
+                return detail.endswith("=1")
+        finally:
+            self.curve_lock.release()
 
     def command(self, key: str, value: float | None = None) -> None:
         """Sends a service-menu key; for CV/CC ('1'/'2') also answers the MCU's

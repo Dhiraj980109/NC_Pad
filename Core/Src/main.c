@@ -138,6 +138,7 @@ typedef enum {
 #define STATUS_PERIOD_MS 500U
 #define OUTPUT_CURRENT_POLL_INTERVAL_MS 2000U
 #define MENU_INPUT_TIMEOUT_MS 30000U
+#define CURVE_LINE_SIZE       80U
 
 /* ---- Battery / pack parameters -------------------------------------- */
 /* 12S Li-ion pack, absolute max 50.4 VDC.
@@ -243,6 +244,8 @@ static void Relays_AllOff(void);
 static void Measure(void);
 static void printMenu(void);
 static bool readLine(UART_HandleTypeDef *uart, char *buf, uint16_t maxLen);
+static void Curve_Report(void);
+static void Curve_Write(UART_HandleTypeDef *uart);
 static void Menu_Poll(void);
 static void Manual_ChargeStart(void);
 static void Manual_ChargeStop(void);
@@ -976,6 +979,8 @@ static void printMenu(void)
     printf("1 - Set Voltage (manual)\r\n");
     printf("2 - Set Current (manual)\r\n");
     printf("3 - Read Settings\r\n");
+    printf("C - Read complete charge curve and charger identity\r\n");
+    printf("W - Write complete charge curve (dashboard line format)\r\n");
     printf("4 - Release manual relay control (all OFF)\r\n");
     printf("5 - Manual relay FORWARD (R1+R4)\r\n");
     printf("6 - Manual relay REVERSE (R2+R3)\r\n");
@@ -992,7 +997,7 @@ static void printMenu(void)
   * @brief  Blocking read of one line (until Enter) with local echo and
   *         backspace support.
   */
-static bool readLine(UART_HandleTypeDef *uart, char *buf, uint16_t maxLen)
+static bool readInput(UART_HandleTypeDef *uart, char *buf, uint16_t maxLen, bool echo)
 {
     uint16_t idx = 0;
     uint8_t c;
@@ -1011,6 +1016,7 @@ static bool readLine(UART_HandleTypeDef *uart, char *buf, uint16_t maxLen)
 
         /* Short receive timeout keeps the pad detector responsive while
            waiting for the service operator to finish typing. */
+        __HAL_UART_CLEAR_FLAG(uart, UART_CLEAR_OREF | UART_CLEAR_NEF | UART_CLEAR_FEF);
         if (HAL_UART_Receive(uart, &c, 1, 100U) != HAL_OK)
             continue;
 
@@ -1021,20 +1027,28 @@ static bool readLine(UART_HandleTypeDef *uart, char *buf, uint16_t maxLen)
             break;
         }
 
-        if ((c == 0x08 || c == 0x7F) && idx > 0) // backspace
+        if (echo && (c == 0x08 || c == 0x7F) && idx > 0) // backspace
         {
             idx--;
             HAL_UART_Transmit(uart, (uint8_t *)"\b \b", 3, HAL_MAX_DELAY);
             continue;
         }
 
-        HAL_UART_Transmit(uart, &c, 1, HAL_MAX_DELAY); // local echo
+        if (echo)
+        {
+            HAL_UART_Transmit(uart, &c, 1, HAL_MAX_DELAY); // local echo
+        }
         buf[idx++] = (char)c;
     }
 
     buf[idx] = '\0';
     printf("\r\n");
     return true;
+}
+
+static bool readLine(UART_HandleTypeDef *uart, char *buf, uint16_t maxLen)
+{
+    return readInput(uart, buf, maxLen, true);
 }
 
 /**
@@ -1167,6 +1181,151 @@ static void Manual_ChargeResume(void)
 }
 
 /**
+  * @brief  Prints the charger's complete curve and identity as one line each
+  *         for the dashboard. The curve line comes last: it marks the report
+  *         as finished, and identity reads may fail without affecting it.
+  */
+static void Curve_Report(void)
+{
+    NPB_Curve_t curve;
+    NPB_Identity_t identity;
+    uint16_t status = 0U;
+    uint16_t restart = 0U;
+
+    if (NPB_ReadIdentity(&identity))
+    {
+        printf("[NPB-ID] model=%s|mfr=%s|date=%s|serial=%s|rev=%02X%02X%02X%02X%02X%02X\r\n",
+               identity.model, identity.manufacturer, identity.date, identity.serial,
+               identity.revision[0], identity.revision[1], identity.revision[2],
+               identity.revision[3], identity.revision[4], identity.revision[5]);
+    }
+
+    if (!NPB_ReadCurve(&curve) ||
+        !NPB_GetChargeStatus(&status, CHARGE_STATUS_READ_TIMEOUT_MS) ||
+        !NPB_ReadParameter(CMD_CHG_RST_VBAT, &restart, CHARGE_STATUS_READ_TIMEOUT_MS))
+    {
+        printf("[CURVE] READ FAIL\r\n");
+        return;
+    }
+
+    printf("[CURVE] READ OK cc=%u tc=%u cv=%u fv=%u cct=%u cvt=%u fvt=%u cfg=%u status=%u restart=%u\r\n",
+           curve.cc, curve.tc, curve.cv, curve.fv,
+           curve.ccTimeout, curve.cvTimeout, curve.fvTimeout, curve.config, status, restart);
+}
+
+/**
+  * @brief  SMBus CRC-8 (polynomial 0x07), the checksum the SBP-001 programmer
+  *         puts on its serial frames. Here it stops a corrupted dashboard line
+  *         from reaching the charger.
+  */
+static uint8_t Curve_Crc8(const char *text, size_t length)
+{
+    uint8_t crc = 0U;
+
+    for (size_t i = 0U; i < length; i++)
+    {
+        crc ^= (uint8_t)text[i];
+        for (uint8_t bit = 0U; bit < 8U; bit++)
+        {
+            crc = (uint8_t)((crc & 0x80U) ? ((crc << 1) ^ 0x07U) : (crc << 1));
+        }
+    }
+    return crc;
+}
+
+/**
+  * @brief  Parses "cc tc cv fv cct cvt fvt cfg*CRC": raw register values in
+  *         decimal, then the CRC of everything before '*' in two hex digits.
+  */
+static bool Curve_ParseLine(const char *line, NPB_Curve_t *curve)
+{
+    const char *star = strchr(line, '*');
+    uint16_t *fields[] = {
+        &curve->cc, &curve->tc, &curve->cv, &curve->fv,
+        &curve->ccTimeout, &curve->cvTimeout, &curve->fvTimeout, &curve->config,
+    };
+    const char *cursor = line;
+    char *end = NULL;
+
+    if (star == NULL || strlen(star) != 3U ||
+        strtoul(star + 1, &end, 16) != Curve_Crc8(line, (size_t)(star - line)) || *end != '\0')
+    {
+        return false;
+    }
+    for (size_t i = 0U; i < sizeof(fields) / sizeof(fields[0]); i++)
+    {
+        unsigned long value = strtoul(cursor, &end, 10);
+        if (end == cursor || value > 0xFFFFUL)
+            return false;
+        *fields[i] = (uint16_t)value;
+        cursor = end;
+    }
+    return cursor == star;
+}
+
+/**
+  * @brief  Dashboard curve write. Same gate as the CV/CC commands. The MCU
+  *         re-validates the line, requires the expected charger model, and
+  *         confirms the charger OFF before changing any register.
+  */
+static void Curve_Write(UART_HandleTypeDef *uart)
+{
+    char line[CURVE_LINE_SIZE];
+    NPB_Curve_t curve;
+    NPB_Identity_t identity;
+    const char *problem;
+    const char *failedStep = NULL;
+    bool configChanged = false;
+
+    if (!Sequence_ConfirmOperation(false))
+    {
+        printf("[CURVE] WRITE REFUSED charger OFF not confirmed\r\n");
+        return;
+    }
+
+    printf("[CURVE] READY\r\n");
+    /* No echo: the whole line arrives in one burst, and transmitting between
+       received bytes would overrun the UART. */
+    if (!readInput(uart, line, sizeof(line), false))
+    {
+        printf("[CURVE] WRITE REFUSED no input\r\n");
+        return;
+    }
+    if (!Curve_ParseLine(line, &curve))
+    {
+        printf("[CURVE] WRITE REFUSED bad line or CRC\r\n");
+        return;
+    }
+    problem = NPB_ValidateCurve(&curve);
+    if (problem != NULL)
+    {
+        printf("[CURVE] WRITE REFUSED %s\r\n", problem);
+        return;
+    }
+    if (!NPB_ReadIdentity(&identity) || strncmp(identity.model, "NPB-1200-48", 11U) != 0)
+    {
+        printf("[CURVE] WRITE REFUSED charger is not an NPB-1200-48\r\n");
+        return;
+    }
+    /* Reads and input above block; recheck the gate before touching registers. */
+    if (seqState != SEQ_MANUAL_STOP && (seqState != SEQ_IDLE || Read_Polarity() != POLARITY_NONE))
+    {
+        printf("[CURVE] WRITE REFUSED pad is no longer empty\r\n");
+        return;
+    }
+
+    if (!NPB_WriteCurve(&curve, &configChanged, &failedStep))
+    {
+        printf("[CURVE] WRITE FAIL %s\r\n", failedStep);
+        return;
+    }
+
+    chargeTargetCvV = (float)curve.cv / 100.0f;
+    chargeTargetCcA = (float)curve.cc / 100.0f;
+    printf("[CURVE] WRITE OK power_cycle=%u\r\n", configChanged ? 1U : 0U);
+}
+
+/**
   * @brief  Restarts into the UART bootloader for a firmware update. Called
   *         from the service menu with the pad empty and the sequence idle.
   *         The bootloader keeps relays and LEDs off and never starts CAN.
@@ -1257,7 +1416,8 @@ static void Menu_Poll(void)
        pad empty and the automatic sequence idle. A manual stop also allows the
        CV/CC commands: relays are held open and the sequence cannot start. */
     bool padIdle = (seqState == SEQ_IDLE && Read_Polarity() == POLARITY_NONE);
-    bool settingsCommand = (command == '1' || command == '2' || command == '3');
+    bool settingsCommand = (command == '1' || command == '2' || command == '3' ||
+                            command == 'C' || command == 'W');
     if (!padIdle && !(seqState == SEQ_MANUAL_STOP && settingsCommand))
         return;
 
@@ -1297,6 +1457,15 @@ static void Menu_Poll(void)
             if (!Sequence_ConfirmOperation(false)) { printf("Charger must be confirmed OFF first.\r\n"); break; }
             NPB_ReadSettings();
             printMenu();
+            break;
+
+        case 'C':
+            Curve_Report();
+            break;
+
+        case 'W':
+            Curve_Write(commandUart);
+            Curve_Report();
             break;
 
         case 'U':

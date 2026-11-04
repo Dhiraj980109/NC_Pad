@@ -15,6 +15,7 @@
 
 #include "npb_can.h"
 #include <stdio.h>
+#include <string.h>
 #include <math.h>
 
 static FDCAN_HandleTypeDef *s_hfdcan;
@@ -127,8 +128,11 @@ bool NPB_WriteParameter(uint16_t command, uint16_t value)
 
 /* ============================================================
  * READ RESPONSE
+ *
+ * Copies the bytes after the 2-byte echoed command into payload.
  * ============================================================ */
-bool NPB_ReadParameter(uint16_t command, uint16_t *value, uint32_t timeout_ms)
+static bool NPB_ReadPayload(uint16_t command, uint8_t *payload, uint32_t payloadSize,
+                            uint32_t *payloadLength, uint32_t timeout_ms)
 {
     /* Send read command (2 data bytes, same as ESP32 version) */
     FDCAN_TxHeaderTypeDef txHeader = {0};
@@ -235,21 +239,39 @@ bool NPB_ReadParameter(uint16_t command, uint16_t *value, uint32_t timeout_ms)
             continue;
         }
 
-        /* Decode one-byte status values and two-byte parameter values. */
-        *value = rxData[2];
-        if (payloadBytes >= 4U)
+        *payloadLength = payloadBytes - 2U;
+        if (*payloadLength > payloadSize)
         {
-            *value |= ((uint16_t)rxData[3] << 8);
+            *payloadLength = payloadSize;
         }
-
-        printf("Raw value: 0x%04X = %u\r\n",
-               *value,
-               *value);
+        memcpy(payload, &rxData[2], *payloadLength);
 
         return true;
     }
 
     return false;
+}
+
+bool NPB_ReadParameter(uint16_t command, uint16_t *value, uint32_t timeout_ms)
+{
+    uint8_t payload[2] = {0};
+    uint32_t payloadLength = 0U;
+
+    if (!NPB_ReadPayload(command, payload, sizeof(payload), &payloadLength, timeout_ms))
+        return false;
+
+    /* Decode one-byte status values and two-byte parameter values. */
+    *value = payload[0];
+    if (payloadLength >= 2U)
+    {
+        *value |= ((uint16_t)payload[1] << 8);
+    }
+
+    printf("Raw value: 0x%04X = %u\r\n",
+           *value,
+           *value);
+
+    return true;
 }
 
 /* ============================================================
@@ -584,6 +606,168 @@ bool NPB_EnsureChargingSettings(float expected_cv,
     }
 
     printf("[NPB] CV/CC verification PASSED\r\n");
+    return true;
+}
+
+/* ============================================================
+ * COMPLETE CHARGE CURVE
+ *
+ * The charger keeps these registers across power cycles, so a
+ * write is verified by read-back and skips values already held.
+ * Register order matches Mean Well's SBP-001 programmer.
+ * ============================================================ */
+#define NPB_CURVE_REGISTER_GAP_MS 50U
+#define NPB_CURVE_READ_TIMEOUT_MS 250U
+
+static bool NPB_ReadCurveRegister(uint16_t command, uint16_t *value)
+{
+    HAL_Delay(NPB_CURVE_REGISTER_GAP_MS);
+    return NPB_ReadParameter(command, value, NPB_CURVE_READ_TIMEOUT_MS);
+}
+
+bool NPB_ReadCurve(NPB_Curve_t *curve)
+{
+    if (curve == NULL)
+        return false;
+
+    return NPB_ReadCurveRegister(CMD_CURVE_CC, &curve->cc) &&
+           NPB_ReadCurveRegister(CMD_CURVE_CV, &curve->cv) &&
+           NPB_ReadCurveRegister(CMD_CURVE_FV, &curve->fv) &&
+           NPB_ReadCurveRegister(CMD_CURVE_TC, &curve->tc) &&
+           NPB_ReadCurveRegister(CMD_CURVE_CONFIG, &curve->config) &&
+           NPB_ReadCurveRegister(CMD_CURVE_CC_TIMEOUT, &curve->ccTimeout) &&
+           NPB_ReadCurveRegister(CMD_CURVE_CV_TIMEOUT, &curve->cvTimeout) &&
+           NPB_ReadCurveRegister(CMD_CURVE_FV_TIMEOUT, &curve->fvTimeout);
+}
+
+/* MFR registers hold 6 bytes each; long fields span two registers. Text is
+ * cleaned for the status line: anything unprintable or '|' becomes '?'. */
+static bool NPB_ReadText(uint16_t command, char *text)
+{
+    uint8_t payload[6] = {0};
+    uint32_t payloadLength = 0U;
+
+    HAL_Delay(NPB_CURVE_REGISTER_GAP_MS);
+    if (!NPB_ReadPayload(command, payload, sizeof(payload), &payloadLength,
+                         NPB_CURVE_READ_TIMEOUT_MS) ||
+        payloadLength != sizeof(payload))
+    {
+        return false;
+    }
+    for (uint32_t i = 0U; i < sizeof(payload); i++)
+    {
+        bool printable = (payload[i] >= 0x20U && payload[i] < 0x7FU && payload[i] != '|');
+        text[i] = printable ? (char)payload[i] : '?';
+    }
+    text[sizeof(payload)] = '\0';
+    return true;
+}
+
+bool NPB_ReadIdentity(NPB_Identity_t *identity)
+{
+    uint32_t revisionLength = 0U;
+
+    if (identity == NULL)
+        return false;
+
+    memset(identity, 0, sizeof(*identity));
+    if (!NPB_ReadText(CMD_MFR_MODEL_B0B5, &identity->model[0]) ||
+        !NPB_ReadText(CMD_MFR_MODEL_B6B11, &identity->model[6]) ||
+        !NPB_ReadText(CMD_MFR_ID_B0B5, &identity->manufacturer[0]) ||
+        !NPB_ReadText(CMD_MFR_ID_B6B11, &identity->manufacturer[6]) ||
+        !NPB_ReadText(CMD_MFR_DATE, identity->date) ||
+        !NPB_ReadText(CMD_MFR_SERIAL_B0B5, &identity->serial[0]) ||
+        !NPB_ReadText(CMD_MFR_SERIAL_B6B11, &identity->serial[6]))
+    {
+        return false;
+    }
+    HAL_Delay(NPB_CURVE_REGISTER_GAP_MS);
+    return NPB_ReadPayload(CMD_MFR_REVISION, identity->revision, sizeof(identity->revision),
+                           &revisionLength, NPB_CURVE_READ_TIMEOUT_MS);
+}
+
+/* Returns NULL when valid, else a short reason. These are the limits and
+ * cross-checks the SBP-001 programmer applies to an NPB-1200-48. */
+const char *NPB_ValidateCurve(const NPB_Curve_t *curve)
+{
+    if (curve == NULL)
+        return "missing curve";
+    if (curve->cc < NPB_CURVE_CC_MIN_RAW || curve->cc > NPB_CURVE_CC_MAX_RAW)
+        return "CC out of range";
+    if (curve->tc < NPB_CURVE_TC_MIN_RAW || curve->tc > NPB_CURVE_TC_MAX_RAW)
+        return "TC out of range";
+    if (curve->tc > curve->cc)
+        return "TC above CC";
+    if (curve->cv < NPB_CURVE_VOLTAGE_MIN_RAW || curve->cv > NPB_CURVE_VOLTAGE_MAX_RAW)
+        return "CV out of range";
+    if (curve->fv < NPB_CURVE_VOLTAGE_MIN_RAW || curve->fv > NPB_CURVE_VOLTAGE_MAX_RAW)
+        return "FV out of range";
+    if (curve->fv > curve->cv)
+        return "FV above CV";
+    if (curve->ccTimeout < NPB_CURVE_TIMEOUT_MIN || curve->ccTimeout > NPB_CURVE_TIMEOUT_MAX ||
+        curve->cvTimeout < NPB_CURVE_TIMEOUT_MIN || curve->cvTimeout > NPB_CURVE_TIMEOUT_MAX ||
+        curve->fvTimeout < NPB_CURVE_TIMEOUT_MIN || curve->fvTimeout > NPB_CURVE_TIMEOUT_MAX)
+        return "timeout out of range";
+    if ((curve->config & (uint16_t)~NPB_CURVE_CONFIG_WRITABLE_MASK) != 0U)
+        return "config has reserved bits";
+    if ((curve->config & NPB_CURVE_CONFIG_TWO_STAGE_MASK) != 0U &&
+        (curve->config & NPB_CURVE_CONFIG_FV_TIMEOUT_MASK) != 0U)
+        return "float timeout set in 2-stage mode";
+    return NULL;
+}
+
+static bool NPB_WriteCurveRegister(uint16_t command, uint16_t held, uint16_t wanted)
+{
+    uint16_t actual = 0U;
+
+    if (held == wanted)
+        return true;
+    if (!NPB_WriteParameter(command, wanted))
+        return false;
+    return NPB_ReadCurveRegister(command, &actual) && (actual == wanted);
+}
+
+/* The caller must have confirmed the charger OFF. On failure, registers
+ * before *failedStep have already changed; read the curve back to see them. */
+bool NPB_WriteCurve(const NPB_Curve_t *curve, bool *configChanged, const char **failedStep)
+{
+    NPB_Curve_t held;
+
+    *configChanged = false;
+    *failedStep = "read";
+    if (!NPB_ReadCurve(&held))
+        return false;
+
+    /* The SBP-001 builds this word from zero; keep RSTE and any other bit
+       this firmware does not manage. */
+    uint16_t config = (held.config & (uint16_t)~NPB_CURVE_CONFIG_WRITABLE_MASK) |
+                      (curve->config & NPB_CURVE_CONFIG_WRITABLE_MASK);
+
+    const struct {
+        uint16_t command;
+        uint16_t held;
+        uint16_t wanted;
+        const char *name;
+    } steps[] = {
+        { CMD_CURVE_CC,         held.cc,        curve->cc,        "CC" },
+        { CMD_CURVE_CV,         held.cv,        curve->cv,        "CV" },
+        { CMD_CURVE_FV,         held.fv,        curve->fv,        "FV" },
+        { CMD_CURVE_TC,         held.tc,        curve->tc,        "TC" },
+        { CMD_CURVE_CONFIG,     held.config,    config,           "CONFIG" },
+        { CMD_CURVE_CC_TIMEOUT, held.ccTimeout, curve->ccTimeout, "CC_TIMEOUT" },
+        { CMD_CURVE_CV_TIMEOUT, held.cvTimeout, curve->cvTimeout, "CV_TIMEOUT" },
+        { CMD_CURVE_FV_TIMEOUT, held.fvTimeout, curve->fvTimeout, "FV_TIMEOUT" },
+    };
+
+    for (uint32_t i = 0U; i < sizeof(steps) / sizeof(steps[0]); i++)
+    {
+        *failedStep = steps[i].name;
+        if (!NPB_WriteCurveRegister(steps[i].command, steps[i].held, steps[i].wanted))
+            return false;
+    }
+
+    *failedStep = NULL;
+    *configChanged = (config != held.config);
     return true;
 }
 

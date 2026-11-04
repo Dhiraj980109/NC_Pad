@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="card">
+  <header class="card-head">
+    <div>
+      <h2>Charger programmer</h2>
+      <p class="card-sub" id="curve-identity">Read the charger to show its model and serial number.</p>
+    </div>
+    <span class="tag" id="curve-sync">Not read yet</span>
+  </header>
+  <div class="curve-actions">
+    <button class="btn btn-primary" id="curve-read" data-needs="service">{{ icon('upload') }}<span>Read from charger</span></button>
+    <button class="btn btn-primary" id="curve-write" data-needs="service">{{ icon('download') }}<span>Write to charger</span></button>
+    <button class="btn btn-secondary" id="curve-open">{{ icon('file') }}<span>Open file</span></button>
+    <button class="btn btn-secondary" id="curve-save">{{ icon('file') }}<span>Save file</span></button>
+    <button class="btn btn-secondary" id="curve-defaults">{{ icon('refresh') }}<span>Factory values</span></button>
+    <input type="file" id="curve-file" accept=".csv" hidden>
+  </div>
+  <p class="hint" id="curve-gate"></p>
+  <ul class="curve-warnings" id="curve-warnings" hidden></ul>
+</section>
+
+<section class="grid curve-grid">
+  <article class="card">
+    <header class="card-head"><div><h2>Curve settings</h2><p class="card-sub">Editing here changes nothing until you write to the charger</p></div></header>
+    <form id="curve-form" class="curve-form" novalidate>
+      <label class="field"><span class="field-label">Stages</span>
+        <select name="stage"><option value="3">3-stage: CC, CV, float</option><option value="2">2-stage: CC, CV</option></select>
+      </label>
+      <label class="field"><span class="field-label">Curve selection</span>
+        <select name="preset"><option value="0">User-defined</option><option value="1">Curve 1</option><option value="2">Curve 2</option><option value="3">Curve 3</option></select>
+      </label>
+      <label class="field"><span class="field-label">Constant current (CC)</span>
+        <span class="input-unit"><input type="number" name="cc" step="0.01" required><span>A</span></span></label>
+      <label class="field"><span class="field-label">Taper current (TC)</span>
+        <span class="input-unit"><input type="number" name="tc" step="0.01" required><span>A</span></span></label>
+      <label class="field"><span class="field-label">Constant voltage (CV)</span>
+        <span class="input-unit"><input type="number" name="cv" step="0.01" required><span>V</span></span></label>
+      <label class="field" data-float><span class="field-label">Float voltage (FV)</span>
+        <span class="input-unit"><input type="number" name="fv" step="0.01" required><span>V</span></span></label>
+
+      <div class="curve-timeout">
+        <label class="check-inline"><input type="checkbox" name="cc_timeout_on"> CC timeout</label>
+        <span class="input-unit"><input type="number" name="cc_timeout" step="1" aria-label="CC timeout in minutes" required><span>min</span></span>
+      </div>
+      <div class="curve-timeout">
+        <label class="check-inline"><input type="checkbox" name="cv_timeout_on"> CV timeout</label>
+        <span class="input-unit"><input type="number" name="cv_timeout" step="1" aria-label="CV timeout in minutes" required><span>min</span></span>
+      </div>
+      <div class="curve-timeout" data-float>
+        <label class="check-inline"><input type="checkbox" name="fv_timeout_on"> Float timeout</label>
+        <span class="input-unit"><input type="number" name="fv_timeout" step="1" aria-label="Float timeout in minutes" required><span>min</span></span>
+      </div>
+
+      <label class="field"><span class="field-label">Temperature compensation</span>
+        <select name="temp_comp"><option value="0">Off</option><option value="1">−3 mV/°C/cell</option><option value="2">−4 mV/°C/cell</option><option value="3">−5 mV/°C/cell</option></select>
+      </label>
+      <label class="check-inline curve-enable"><input type="checkbox" name="curve_enabled"> Curve mode on (NC-Pad charging needs this)</label>
+
+      <label class="field"><span class="field-label">Client</span><input type="text" name="client" maxlength="40"></label>
+      <label class="field"><span class="field-label">Project</span><input type="text" name="project" maxlength="40"></label>
+    </form>
+  </article>
+
+  <div class="curve-side">
+    <article class="card">
+      <header class="card-head"><div><h2>Curve shape</h2><p class="card-sub">Illustrative: stage widths are not to a time scale</p></div></header>
+      <div id="curve-chart" role="img" aria-label="Charge curve showing voltage and current through each stage"></div>
+    </article>
+
+    <article class="card">
+      <header class="card-head"><div><h2>Compare with charger</h2><p class="card-sub">Highlighted rows differ from the last read</p></div></header>
+      <div class="curve-table-wrap">
+        <table class="curve-table">
+          <thead><tr><th>Setting</th><th>Editor</th><th>Charger</th></tr></thead>
+          <tbody id="curve-compare"></tbody>
+        </table>
+      </div>
+      <dl class="kv kv-tight">
+        <div><dt>Automatic restart below</dt><dd id="curve-restart">—</dd></div>
+        <div><dt>CHG_STATUS</dt><dd class="mono" id="curve-status">—</dd></div>
+      </dl>
+    </article>
+  </div>
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/curve.js', v=app_version) }}"></script>{% endblock %}
