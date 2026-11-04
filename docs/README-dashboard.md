@@ -50,10 +50,15 @@ The web dashboard has four pages, reachable from the sidebar (a drawer on phones
 
 - **Overview**: battery voltage, pad polarity, controller and charger state, a 5-minute voltage chart with the 50.4 V limit, relay outputs, charge profile, and recent events.
 - **Controls**: an interlock checklist (link, live status, `IDLE`, pad empty, unlocked), CV/CC setpoints with charger read-back, relay selection with confirmation, and the guarded manual charge restart.
+- **Charge history**: every charge saved permanently with start, full and stop times, time to full, duration, voltages, peak current, profile and how it ended, plus saved events. Sessions and one-per-minute readings download as CSV.
 - **Firmware**: drag-and-drop upload of `NC_PAd.elf`/`.bin`, recovery mode, and step-by-step progress (enter bootloader, erase, write, verify, start). It flashes through the UART bootloader with the pad empty, the controller `IDLE` and the charger reachable over CAN. See [Bootloader/README.md](../Bootloader/README.md).
 - **Event log**: the last 1,000 controller and dashboard events with search, source filter, optional status lines, and download.
 
 On Android phones the **NC-Pad app** opens this dashboard full screen and adds the Pi address setting, firmware file picking and log saving. See [tools/android/README.md](../tools/android/README.md).
+
+**Stop charging** appears in the top bar on every page whenever the sequence is active (service key `S`). The charger is switched OFF first, the relays then open, and the controller holds in `MANUAL_STOP` (blue LEDs): it will not restart by itself. While stopped, CV/CC can be changed even with a drone on the pad. **Resume charging** (key `R`) returns to `IDLE`, so the full verification sequence runs again; removing the drone also clears the stop. The dashboard reports success only after the controller confirms the new state. A failed confirmation shows an error, and the charger's AC supply is then the way to stop it.
+
+History is stored on the Pi in `data/history.db` (SQLite, set another path with `NC_PAD_HISTORY_DB`), about 35 MB per year: events, sessions, and one reading per minute. Events and readings older than 400 days are removed; sessions are kept. Raw status and CAN debug lines are not stored. If the file cannot be written, the dashboard keeps working and the Charge history page shows why.
 
 Monitoring needs no PIN. Commands need **Unlock controls** in the top bar; the PIN is kept only for that browser tab. A light/dark theme toggle sits next to it.
 

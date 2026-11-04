@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="card">
+  <header class="card-head">
+    <div>
+      <h2>Charge sessions</h2>
+      <p class="card-sub" id="hist-meta">Saved permanently on the Pi.</p>
+    </div>
+    <div class="toolbar-right">
+      <button class="btn btn-secondary" data-csv="sessions">{{ icon('download') }}<span>Sessions</span></button>
+      <button class="btn btn-secondary" data-csv="readings">{{ icon('download') }}<span>Readings</span></button>
+    </div>
+  </header>
+  <div class="table-wrap">
+    <table class="table">
+      <thead>
+        <tr><th>Started</th><th>Reached full</th><th>Stopped</th><th>Time to full</th><th>Duration</th>
+            <th>Voltage</th><th>Peak current</th><th>Profile</th><th>Ended by</th></tr>
+      </thead>
+      <tbody id="sessions"><tr><td colspan="9" class="muted">No charges recorded yet.</td></tr></tbody>
+    </table>
+  </div>
+</section>
+
+<section class="card">
+  <header class="card-head"><div><h2>Saved events</h2><p class="card-sub">State changes, charge start/full/stop, manual commands, firmware updates. Latest 300.</p></div></header>
+  <ul class="events" id="hist-events"><li class="muted">No events yet.</li></ul>
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/history.js', v=app_version) }}"></script>{% endblock %}

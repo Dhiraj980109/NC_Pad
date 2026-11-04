@@ -10,6 +10,7 @@ views = Blueprint("views", __name__)
 PAGES = [
     ("overview", "/", "Overview", "gauge"),
     ("controls", "/controls", "Controls", "sliders"),
+    ("history", "/history", "Charge history", "clock"),
     ("firmware", "/firmware", "Firmware", "chip"),
     ("logs", "/logs", "Event log", "list"),
 ]

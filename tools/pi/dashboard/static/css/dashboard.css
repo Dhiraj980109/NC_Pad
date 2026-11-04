@@ -158,7 +158,7 @@ a:hover { text-decoration: underline; }
 .btn-primary:not(:disabled):hover { background: var(--accent-hover); }
 .btn-secondary { background: var(--surface); color: var(--text); border-color: var(--border-strong); }
 .btn-secondary:not(:disabled):hover { background: var(--surface-2); }
-.btn-danger { background: var(--bad); color: #fff; }
+.btn-danger { background: #dc2626; color: #fff; }
 .btn-danger:not(:disabled):hover { filter: brightness(1.08); }
 .btn-block { width: 100%; }
 .btn.busy { position: relative; color: transparent !important; }
@@ -244,6 +244,17 @@ input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px 
 .events li:last-child { border-bottom: 0; }
 .events .t { font-family: var(--mono); font-size: 12px; color: var(--muted); }
 .events .msg { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.events li.events-wide { grid-template-columns: 136px 92px minmax(0, 1fr); }
+.src-pi { background: var(--ok-soft); color: var(--ok); }
+
+/* tables */
+.table-wrap { overflow-x: auto; }
+.table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+.table th { text-align: left; font-size: 11.5px; font-weight: 650; color: var(--muted); text-transform: uppercase; letter-spacing: 0.03em; padding: 8px 10px; border-bottom: 1px solid var(--border-strong); white-space: nowrap; }
+.table td { padding: 9px 10px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+.table tbody tr:last-child td { border-bottom: 0; }
+.table td.good { color: var(--ok); font-weight: 650; }
 
 /* checks (interlocks) */
 .checks { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
@@ -367,7 +378,8 @@ input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px 
   .card { padding: 14px; }
   .chart-wrap { height: 220px; }
   .explain { grid-template-columns: minmax(0, 1fr); }
-  .events li { grid-template-columns: 64px minmax(0, 1fr); }
+  .events li, .events li.events-wide { grid-template-columns: 64px minmax(0, 1fr); }
+  .events-wide .t { font-size: 11px; }
   .events .src { display: none; }
   .log-row { grid-template-columns: 74px minmax(0, 1fr); }
   .log-row .src { display: none; }

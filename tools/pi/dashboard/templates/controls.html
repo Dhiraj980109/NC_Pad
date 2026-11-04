@@ -10,8 +10,8 @@
   <ul class="checks" id="checks">
     <li data-check="link">Serial link to the MCU</li>
     <li data-check="fresh">Live status (last 3 s)</li>
-    <li data-check="idle">Controller IDLE</li>
-    <li data-check="empty">Pad empty</li>
+    <li data-check="idle">Controller IDLE or manually stopped</li>
+    <li data-check="empty">Pad empty or manually stopped</li>
     <li data-check="unlocked">Controls unlocked</li>
   </ul>
 </section>
@@ -29,15 +29,15 @@
       <label class="field"><span class="field-label">Constant voltage</span>
         <span class="input-unit"><input type="number" name="value" min="42" max="80" step="0.01" placeholder="42.00 – 80.00" required><span>V</span></span>
       </label>
-      <button class="btn btn-primary" data-needs="service">Set CV</button>
+      <button class="btn btn-primary" data-needs="settings">Set CV</button>
     </form>
     <form class="setpoint" data-key="2">
       <label class="field"><span class="field-label">Constant current</span>
         <span class="input-unit"><input type="number" name="value" min="0" max="18" step="0.01" placeholder="0.00 – 18.00" required><span>A</span></span>
       </label>
-      <button class="btn btn-primary" data-needs="service">Set CC</button>
+      <button class="btn btn-primary" data-needs="settings">Set CC</button>
     </form>
-    <button class="btn btn-secondary btn-block" data-command="3" data-needs="service">{{ icon('refresh') }}<span>Read charger settings</span></button>
+    <button class="btn btn-secondary btn-block" data-command="3" data-needs="settings">{{ icon('refresh') }}<span>Read charger settings</span></button>
   </article>
 
   <article class="card">
@@ -54,10 +54,13 @@
   </article>
 
   <article class="card">
-    <header class="card-head"><div><h2>Charging</h2><p class="card-sub">Restart after the charger reports FULL</p></div></header>
+    <header class="card-head"><div><h2>Charging</h2><p class="card-sub">Stop, resume, or restart after FULL</p></div></header>
+    <button class="btn btn-danger btn-block" data-command="S" data-needs="stop">{{ icon('stop') }}<span>Stop charging</span></button>
+    <button class="btn btn-primary btn-block" data-command="R" data-needs="resume">{{ icon('play') }}<span>Resume charging</span></button>
+    <p class="hint">Stop switches the charger off, opens the relays, and holds until you resume or the drone is removed. While stopped you can change CV/CC. Resume runs the full start checks again.</p>
     <p class="muted" id="manual-reason">Available in CHARGED_WAIT with a connected pack below 50.4 V.</p>
-    <button class="btn btn-primary btn-block" data-command="7" data-needs="manual"
-            data-confirm="Restart the charger for the connected pack?">{{ icon('bolt') }}<span>Restart charging</span></button>
+    <button class="btn btn-secondary btn-block" data-command="7" data-needs="manual"
+            data-confirm="Restart the charger for the connected pack?">{{ icon('bolt') }}<span>Restart after FULL</span></button>
   </article>
 </section>
 {% endblock %}

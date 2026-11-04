@@ -18,8 +18,8 @@
     const checks = {
       link: s.connected && !d.fwBusy,
       fresh: d.statusFresh,
-      idle: d.live && s.controller_state === "IDLE",
-      empty: d.live && s.polarity === "NONE",
+      idle: d.live && (s.controller_state === "IDLE" || d.stopped),
+      empty: d.live && (s.polarity === "NONE" || d.stopped),
       unlocked,
     };
     document.querySelectorAll("#checks li").forEach((li) => {
@@ -28,8 +28,10 @@
     });
 
     const allowed = {
-      service: unlocked && d.canService,
+      settings: unlocked && d.canSettings,
       relay: unlocked && d.canService && s.relays != null,
+      stop: unlocked && d.canStop,
+      resume: unlocked && d.canResume,
       manual: unlocked && manualReady(s, d) && !d.fwBusy,
     };
     document.querySelectorAll("[data-needs]").forEach((el) => {

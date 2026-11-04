@@ -100,7 +100,8 @@ typedef enum {
     SEQ_CHARGING,             // charging in progress, monitoring NPB status
     SEQ_CHARGED_WAIT,         // NPB remains enabled and handles recharge threshold
     SEQ_RETRY_WAIT,           // delay before retrying after a failed attempt
-    SEQ_FAULT_LATCHED         // 3 failed attempts - latched until pad is empty
+    SEQ_FAULT_LATCHED,        // 3 failed attempts - latched until pad is empty
+    SEQ_MANUAL_STOP           // operator stop - held until resumed or pad is empty
 } SeqState_t;
 /* USER CODE END PTD */
 
@@ -244,6 +245,8 @@ static void printMenu(void);
 static bool readLine(UART_HandleTypeDef *uart, char *buf, uint16_t maxLen);
 static void Menu_Poll(void);
 static void Manual_ChargeStart(void);
+static void Manual_ChargeStop(void);
+static void Manual_ChargeResume(void);
 static void Enter_Bootloader(UART_HandleTypeDef *uart);
 static void WS2812_Init(void);
 static void WS2812_SetColor(uint8_t red, uint8_t green, uint8_t blue);
@@ -392,6 +395,7 @@ static const char* Seq_ToString(SeqState_t s)
         case SEQ_CHARGED_WAIT:          return "CHARGED_WAIT";
         case SEQ_RETRY_WAIT:            return "RETRY_WAIT";
         case SEQ_FAULT_LATCHED:         return "FAULT_LATCHED";
+        case SEQ_MANUAL_STOP:           return "MANUAL_STOP";
         default:                        return "UNKNOWN";
     }
 }
@@ -523,6 +527,10 @@ static void WS2812_UpdateStatus(void)
     {
         red = 80U;
         blue = 160U; /* purple while waiting in IDLE */
+    }
+    else if (seqState == SEQ_MANUAL_STOP)
+    {
+        blue = 255U; /* blue while held by an operator stop */
     }
     else
     {
@@ -935,6 +943,20 @@ static void Sequence_Run(void)
             break;
         }
 
+        case SEQ_MANUAL_STOP:
+        {
+            /* IDLE would restart a low pack on its own, so hold here until
+               the operator resumes or the drone is removed. */
+            Relays_AllOff(); // enforced every tick while stopped
+            if (polarity == POLARITY_NONE)
+            {
+                seqAttemptCount = 0;
+                seqPadWasEmpty = true;
+                Sequence_ToState(SEQ_IDLE, "pad empty, manual stop cleared");
+            }
+            break;
+        }
+
         default:
             Sequence_ToState(SEQ_IDLE, "unknown state, resetting");
             break;
@@ -958,6 +980,8 @@ static void printMenu(void)
     printf("5 - Manual relay FORWARD (R1+R4)\r\n");
     printf("6 - Manual relay REVERSE (R2+R3)\r\n");
     printf("7 - Manually restart charger (CHARGED_WAIT only)\r\n");
+    printf("S - Stop charging and hold (relays open, charger OFF)\r\n");
+    printf("R - Resume after a manual stop\r\n");
     printf("UPDATE - Restart into firmware update bootloader (pad empty)\r\n");
     printf("(automatic sequence runs continuously; status every %u ms)\r\n",
            (unsigned)STATUS_PERIOD_MS);
@@ -976,7 +1000,9 @@ static bool readLine(UART_HandleTypeDef *uart, char *buf, uint16_t maxLen)
 
     while (idx < maxLen - 1)
     {
-        if (Read_Polarity() != POLARITY_NONE ||
+        /* A manual stop holds the relays open and the charger OFF, so service
+           input may continue with a drone on the pad in that state only. */
+        if ((seqState != SEQ_MANUAL_STOP && Read_Polarity() != POLARITY_NONE) ||
             (HAL_GetTick() - startedAt) >= MENU_INPUT_TIMEOUT_MS)
         {
             printf("\r\nService input cancelled (pad occupied or timeout).\r\n");
@@ -1096,6 +1122,51 @@ static void Manual_ChargeStart(void)
 }
 
 /**
+  * @brief  Operator stop from any active sequence state. The charger goes
+  *         OFF first so the relays do not break charge current, and the
+  *         relays open even if OFF is not confirmed. Holds in
+  *         SEQ_MANUAL_STOP because IDLE would restart a low pack by itself.
+  */
+static void Manual_ChargeStop(void)
+{
+    if (seqState == SEQ_IDLE || seqState == SEQ_MANUAL_STOP || seqState == SEQ_FAULT_LATCHED)
+    {
+        printf("[MANUAL] Stop ignored: nothing to stop in %s\r\n", Seq_ToString(seqState));
+        return;
+    }
+
+    bool chargerOff = Sequence_ConfirmOperation(false);
+    if (chargerOff)
+    {
+        HAL_Delay(RELAY_CONTACT_SETTLE_MS); /* let the output current fall */
+    }
+    else
+    {
+        printf("[MANUAL] Charger OFF not confirmed; opening relays anyway\r\n");
+    }
+    Relays_AllOff();
+    chargerStatusValid = false;
+    chargerIsFull = false;
+    manualChargeStartRequested = false;
+    Sequence_ToState(SEQ_MANUAL_STOP, "operator stop; resume or clear the pad");
+}
+
+/**
+  * @brief  Releases a manual stop. Returning to IDLE means a restart goes
+  *         through the full verification sequence with a fresh retry count.
+  */
+static void Manual_ChargeResume(void)
+{
+    if (seqState != SEQ_MANUAL_STOP)
+    {
+        printf("[MANUAL] Resume ignored: not in MANUAL_STOP\r\n");
+        return;
+    }
+    seqPadWasEmpty = true;
+    Sequence_ToState(SEQ_IDLE, "operator resume; full start sequence applies");
+}
+
+/**
   * @brief  Restarts into the UART bootloader for a firmware update. Called
   *         from the service menu with the pad empty and the sequence idle.
   *         The bootloader keeps relays and LEDs off and never starts CAN.
@@ -1170,9 +1241,24 @@ static void Menu_Poll(void)
         return;
     }
 
+    /* Stop must work in every active state, including with a pack connected. */
+    if (command == 'S')
+    {
+        Manual_ChargeStop();
+        return;
+    }
+    if (command == 'R')
+    {
+        Manual_ChargeResume();
+        return;
+    }
+
     /* Other interactive service commands block, so only allow them with the
-       pad empty and the automatic sequence idle. */
-    if (seqState != SEQ_IDLE || Read_Polarity() != POLARITY_NONE)
+       pad empty and the automatic sequence idle. A manual stop also allows the
+       CV/CC commands: relays are held open and the sequence cannot start. */
+    bool padIdle = (seqState == SEQ_IDLE && Read_Polarity() == POLARITY_NONE);
+    bool settingsCommand = (command == '1' || command == '2' || command == '3');
+    if (!padIdle && !(seqState == SEQ_MANUAL_STOP && settingsCommand))
         return;
 
     switch (command)

@@ -47,16 +47,22 @@
     const statusFresh = s.updated != null && now - s.updated < FRESH_S;
     const fwBusy = !!(s.firmware && s.firmware.status === "running");
     const idleEmpty = s.connected && s.controller_state === "IDLE" && s.polarity === "NONE";
+    const live = s.connected && statusFresh && !fwBusy;
+    const stopped = s.controller_state === "MANUAL_STOP";
     return {
-      rxFresh, statusFresh, fwBusy, unlocked: !!getPin(),
+      rxFresh, statusFresh, fwBusy, stopped, unlocked: !!getPin(),
       live: s.connected && statusFresh,
-      canService: s.connected && statusFresh && idleEmpty && !fwBusy,
+      canService: live && idleEmpty,
+      canSettings: live && (idleEmpty || stopped),
+      canStop: live && !NOT_STOPPABLE.includes(s.controller_state),
+      canResume: live && stopped,
     };
   }
 
+  const NOT_STOPPABLE = ["IDLE", "MANUAL_STOP", "FAULT_LATCHED", "UNKNOWN"];
   const STATE_TONE = {
-    IDLE: "tone-ok", VERIFYING: "tone-info", SETTLING: "tone-info", CHARGING: "tone-accent",
-    CHARGED_WAIT: "tone-ok", RETRY_WAIT: "tone-warn", FAULT_LATCHED: "tone-bad", UNKNOWN: "",
+    IDLE: "tone-ok", CHARGING: "tone-accent", CHARGED_WAIT: "tone-ok", RETRY_WAIT: "tone-warn",
+    MANUAL_STOP: "tone-warn", FAULT_LATCHED: "tone-bad", UNKNOWN: "",
   };
   function stateTone(name) { return STATE_TONE[name] != null ? STATE_TONE[name] : "tone-info"; }
   function label(name) { return (name || "UNKNOWN").replace(/_/g, " "); }
@@ -79,6 +85,8 @@
     st.className = "pill pill-state " + (d.live ? stateTone(s.controller_state) : "");
 
     $("foot-device").textContent = s.device || "—";
+    $("stop-btn").hidden = !d.canStop;
+    $("resume-btn").hidden = !d.canResume;
 
     let banner = null;
     if (d.fwBusy) banner = ["tone-warn", "Firmware update in progress. Monitoring and controls are paused until it finishes."];
@@ -86,6 +94,7 @@
     else if (!d.rxFresh) banner = ["tone-warn", "The serial port is open but no data is arriving. Check the TX/RX wiring and that the controller is running."];
     else if (!d.statusFresh) banner = ["tone-warn", "Data is arriving but no valid status line was parsed. Check the event log."];
     else if (s.controller_state === "FAULT_LATCHED") banner = ["tone-bad", "Fault latched. Relays are held open; inspect the event log."];
+    else if (d.stopped) banner = ["tone-warn", "Charging stopped by operator. Relays are open and the charger is off until you resume or the drone is removed. CV/CC can be changed on the Controls page."];
     const el = $("banner");
     if (banner) { el.className = "banner " + banner[0]; $("banner-text").textContent = banner[1]; el.hidden = false; }
     else el.hidden = true;
@@ -114,15 +123,33 @@
     if (latest) listeners.forEach((fn) => { try { fn(latest, derive(latest)); } catch (e) {} });
   }
 
+  function askForPin() {
+    if (latest && latest.controls_enabled === false) {
+      toast("Remote controls are disabled on the Pi (NC_PAD_WEB_PIN is not set).", "warn"); return;
+    }
+    $("pin-error").hidden = true; $("pin-input").value = "";
+    $("pin-dialog").showModal(); $("pin-input").focus();
+  }
+
+  /* Stop and Resume live in the top bar so they are on every page. Stopping is
+     the safe direction, so it sends at once with no confirmation step. */
+  function setupChargeButtons() {
+    const send = async (btn, key) => {
+      if (!getPin()) { toast("Unlock controls first, then press again.", "warn"); askForPin(); return; }
+      btn.classList.add("busy"); btn.disabled = true;
+      try { const r = await api("/api/command", { method: "POST", json: { key } }); toast(r.message, "ok"); }
+      catch (e) { toast(e.message, "bad", 10000); }
+      finally { btn.classList.remove("busy"); btn.disabled = false; }
+    };
+    $("stop-btn").addEventListener("click", (e) => send(e.currentTarget, "S"));
+    $("resume-btn").addEventListener("click", (e) => send(e.currentTarget, "R"));
+  }
+
   function setupLock() {
     const dlg = $("pin-dialog");
     $("lock-btn").addEventListener("click", () => {
       if (getPin()) { setPin(""); updateLock(); toast("Controls locked.", "info"); return; }
-      if (latest && latest.controls_enabled === false) {
-        toast("Remote controls are disabled on the Pi (NC_PAD_WEB_PIN is not set).", "warn"); return;
-      }
-      $("pin-error").hidden = true; $("pin-input").value = "";
-      dlg.showModal(); $("pin-input").focus();
+      askForPin();
     });
     $("pin-cancel").addEventListener("click", () => dlg.close());
     $("pin-form").addEventListener("submit", async (ev) => {
@@ -197,6 +224,7 @@
 
   setupChrome();
   setupLock();
+  setupChargeButtons();
   updateLock();
   poll();
 })();

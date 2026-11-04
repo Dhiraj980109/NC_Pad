@@ -42,6 +42,8 @@
       <div class="topbar-status">
         <span class="pill" id="link-pill"><span class="dot"></span><span class="pill-text">Connecting</span></span>
         <span class="pill pill-state" id="state-pill" title="Controller state">—</span>
+        <button class="btn btn-danger" id="stop-btn" hidden>{{ icon('stop') }}<span>Stop charging</span></button>
+        <button class="btn btn-primary" id="resume-btn" hidden>{{ icon('play') }}<span>Resume charging</span></button>
         <button class="icon-btn" id="theme-btn" aria-label="Toggle light or dark theme">
           <span class="theme-dark">{{ icon('moon') }}</span><span class="theme-light">{{ icon('sun') }}</span>
         </button>

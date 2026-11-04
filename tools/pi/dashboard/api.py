@@ -3,19 +3,22 @@ against the live MCU state; the MCU's own interlocks still have the final say.""
 
 from __future__ import annotations
 
+import csv
 import hmac
+import io
 import os
 import tempfile
 from dataclasses import dataclass
 
 import serial
-from flask import Blueprint, current_app, jsonify, request
+from flask import Blueprint, Response, current_app, jsonify, request
 
 from ncbl_image import ImageError, load_app
 
 from .config import Settings
 from .firmware import FirmwareJob
-from .serial_bridge import SerialBridge, controls_allowed, status_fresh
+from .history import History
+from .serial_bridge import SerialBridge, controls_allowed, settings_allowed, status_fresh, stop_allowed
 
 api = Blueprint("api", __name__, url_prefix="/api")
 
@@ -23,6 +26,7 @@ PIN_HEADER = "X-NC-Pad-Pin"
 CV_RANGE = (42.0, 80.0)
 CC_RANGE = (0.0, 18.0)
 MANUAL_START_MAX_V = 50.4
+STOP_CONFIRM_S = 8.0    # the MCU may take a few seconds to confirm the charger OFF
 
 
 @dataclass
@@ -30,6 +34,7 @@ class Services:
     settings: Settings
     bridge: SerialBridge
     firmware: FirmwareJob
+    history: History
 
 
 def services() -> Services:
@@ -72,6 +77,34 @@ def auth():
     return jsonify(ok=True, message="Controls unlocked.")
 
 
+# -- history ------------------------------------------------------------------
+
+@api.get("/history")
+def history():
+    h = services().history
+    return jsonify(sessions=h.sessions(), events=h.events(), size_bytes=h.size_bytes(), error=h.error)
+
+
+def csv_response(rows: list[dict[str, object]], filename: str) -> Response:
+    out = io.StringIO()
+    if rows:
+        writer = csv.DictWriter(out, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
+    return Response(out.getvalue(), mimetype="text/csv",
+                    headers={"Content-Disposition": f"attachment; filename={filename}"})
+
+
+@api.get("/history/sessions.csv")
+def history_sessions_csv():
+    return csv_response(services().history.sessions(limit=100000), "ncpad-sessions.csv")
+
+
+@api.get("/history/readings.csv")
+def history_readings_csv():
+    return csv_response(services().history.readings(), "ncpad-readings.csv")
+
+
 # -- service commands ---------------------------------------------------------
 
 @api.post("/command")
@@ -89,10 +122,19 @@ def command():
                 and float(st["voltage"]) < MANUAL_START_MAX_V):
             return error("Manual restart requires CHARGED_WAIT, a valid pack polarity, "
                          f"and pack voltage below {MANUAL_START_MAX_V} V.", 409)
-    elif key in ("3", "4", "5", "6"):
+    elif key == "S":
+        if not stop_allowed(st):
+            return error("Nothing to stop: the controller is not charging.", 409)
+    elif key == "R":
+        if not (st.get("connected") and st.get("controller_state") == "MANUAL_STOP"):
+            return error("Resume is available only after a manual stop.", 409)
+    elif key == "3":
+        if not settings_allowed(st):
+            return error("Reading settings needs IDLE with an empty pad, or a manual stop.", 409)
+    elif key in ("4", "5", "6"):
         if not controls_allowed(st):
             return error("This command is available only when the MCU reports IDLE and the pad is empty.", 409)
-        if key in ("4", "5", "6") and st.get("relays") is None:
+        if st.get("relays") is None:
             return error("Relay telemetry is missing. Update MCU firmware before controlling relays.", 409)
     else:
         return error("Unsupported command.", 400)
@@ -100,6 +142,16 @@ def command():
         s.bridge.command(key)
     except (RuntimeError, serial.SerialException, OSError) as exc:
         return error(str(exc), 503)
+    # Never report a stop that did not happen: wait for the controller to say so.
+    if key == "S":
+        if not s.bridge.wait_for(lambda st: st.get("controller_state") == "MANUAL_STOP", STOP_CONFIRM_S):
+            return error("The controller did not confirm the stop. If charging continues, cut the charger's "
+                         "AC power. Controllers without manual-stop firmware ignore this command.", 504)
+        return jsonify(ok=True, message="Charging stopped: charger off, relays open.")
+    if key == "R":
+        if not s.bridge.wait_for(lambda st: st.get("controller_state") != "MANUAL_STOP", STOP_CONFIRM_S):
+            return error("The controller did not confirm the resume.", 504)
+        return jsonify(ok=True, message="Resumed: the full start checks run again.")
     return jsonify(ok=True, message="Command sent to the MCU.")
 
 
@@ -118,8 +170,8 @@ def profile():
     limits = {"1": CV_RANGE, "2": CC_RANGE}.get(key)
     if limits is None or not limits[0] <= value <= limits[1]:
         return error(f"CV must be {CV_RANGE[0]:g}–{CV_RANGE[1]:g} V and CC {CC_RANGE[0]:g}–{CC_RANGE[1]:g} A.", 400)
-    if not controls_allowed(s.bridge.snapshot(log_lines=0)):
-        return error("Profile changes require MCU IDLE state and an empty pad.", 409)
+    if not settings_allowed(s.bridge.snapshot(log_lines=0)):
+        return error("Profile changes need IDLE with an empty pad, or a manual stop.", 409)
     try:
         s.bridge.command(key, value)
     except TimeoutError as exc:

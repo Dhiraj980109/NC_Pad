@@ -13,6 +13,7 @@ from collections import deque
 import serial
 
 from .config import Settings
+from .history import History
 
 STATUS_RE = re.compile(
     r"ADC raw:\s*(\d+)\s*\|\s*Voltage:\s*(-?[\d.]+)\s*V\s*\|\s*"
@@ -32,6 +33,7 @@ PROFILE_RE = re.compile(r"(?:Profile|Target charge profile):\s*CV=([\d.]+)\s*V,?
 PROFILE_CV_SAVED_RE = re.compile(r"Charge voltage target saved:\s*([\d.]+)\s*V")
 PROFILE_CC_SAVED_RE = re.compile(r"Charge current target saved:\s*([\d.]+)\s*A")
 CHARGING_STATES = ("CHARGING", "CHARGED_WAIT")
+NOT_STOPPABLE_STATES = ("IDLE", "MANUAL_STOP", "FAULT_LATCHED", "UNKNOWN")
 
 STATUS_FRESH_S = 3.0
 LOG_LINES = 1000
@@ -49,9 +51,23 @@ def controls_allowed(state: dict[str, object]) -> bool:
                 and state.get("polarity") == "NONE")
 
 
+def settings_allowed(state: dict[str, object]) -> bool:
+    """CV/CC changes: as above, or held in a manual stop with a drone on the pad
+    (relays open, charger OFF, the sequence cannot start)."""
+    return controls_allowed(state) or bool(state.get("connected")
+                                           and state.get("controller_state") == "MANUAL_STOP")
+
+
+def stop_allowed(state: dict[str, object]) -> bool:
+    """A manual stop applies to every state where the sequence is active."""
+    return bool(state.get("connected")
+                and state.get("controller_state") not in NOT_STOPPABLE_STATES)
+
+
 class SerialBridge:
-    def __init__(self, settings: Settings) -> None:
+    def __init__(self, settings: Settings, history: History | None = None) -> None:
         self.settings = settings
+        self.recorder = history
         self.lock = threading.RLock()
         self.condition = threading.Condition(self.lock)
         self.port: serial.Serial | None = None
@@ -140,6 +156,8 @@ class SerialBridge:
     def _add_line(self, text: str, source: str = "mcu") -> None:
         self.lines.append({"t": time.time(), "source": source, "text": text})
         self.condition.notify_all()
+        if self.recorder:
+            self.recorder.on_line(text, source)
 
     def _process(self, line: str) -> None:
         if not line:
@@ -165,6 +183,8 @@ class SerialBridge:
             profile = PROFILE_RE.search(line)
             if profile:
                 self.state.update(cv_target=float(profile.group(1)), cc_target=float(profile.group(2)))
+            if match and self.recorder:
+                self.recorder.on_status(self.state)
             for pattern, key in ((CV_RE, "cv"), (CC_RE, "cc"),
                                  (PROFILE_CV_SAVED_RE, "cv_target"), (PROFILE_CC_SAVED_RE, "cc_target"),
                                  (OUTPUT_V_RE, "output_voltage"), (OUTPUT_I_RE, "output_current")):
@@ -215,6 +235,17 @@ class SerialBridge:
         with self.condition:
             self.paused = False
             self._add_line(reason, "web")
+
+    def wait_for(self, predicate, timeout: float) -> bool:
+        """Waits until predicate(state) is true; False if `timeout` s pass first."""
+        deadline = time.monotonic() + timeout
+        with self.condition:
+            while not predicate(self.state):
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return False
+                self.condition.wait(timeout=remaining)
+            return True
 
     def _write(self, data: bytes) -> None:
         if self.port is None or not self.port.is_open:
